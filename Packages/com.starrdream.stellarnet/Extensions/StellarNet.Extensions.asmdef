@@ -1,0 +1,20 @@
+{
+  "name": "StellarNet.Extensions",
+  "rootNamespace": "StellarNet.Lite",
+  "references": [
+    "StellarNet.Shared",
+    "StellarNet.Server",
+    "StellarNet.Client",
+    "StellarNet.Transports",
+    "StellarNet.UnityBridge"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

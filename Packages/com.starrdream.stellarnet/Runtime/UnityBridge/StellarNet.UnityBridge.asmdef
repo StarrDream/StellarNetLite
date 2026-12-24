@@ -1,0 +1,19 @@
+{
+  "name": "StellarNet.UnityBridge",
+  "rootNamespace": "StellarNet.Lite.Runtime",
+  "references": [
+    "StellarNet.Shared",
+    "StellarNet.Server",
+    "StellarNet.Client",
+    "StellarNet.Transports"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

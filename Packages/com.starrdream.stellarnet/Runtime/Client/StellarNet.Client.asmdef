@@ -1,0 +1,16 @@
+{
+  "name": "StellarNet.Client",
+  "rootNamespace": "StellarNet.Lite.Client",
+  "references": [
+    "StellarNet.Shared"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

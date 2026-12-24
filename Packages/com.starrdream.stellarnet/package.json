@@ -1,0 +1,35 @@
+{
+  "name": "com.starrdream.stellarnet",
+  "version": "2.0.0-alpha.1",
+  "displayName": "StellarNet Lite",
+  "description": "Engineering-grade C# multiplayer networking framework for Unity (2022.3 LTS - Unity 6+) with unified client/server development, standalone .NET 8 headless server with ALC hotfix, HTTP/StateSync/Lockstep modes, database adapters, and AI MCP tooling.",
+  "unity": "2022.3",
+  "documentationUrl": "https://github.com/StarrDream/StellarNetLite/tree/v2/Docs",
+  "changelogUrl": "https://github.com/StarrDream/StellarNetLite/blob/v2/CHANGELOG.md",
+  "licensesUrl": "https://github.com/StarrDream/StellarNetLite/blob/v2/LICENSE.text",
+  "dependencies": {
+    "com.unity.nuget.newtonsoft-json": "3.2.1"
+  },
+  "samples": [
+    {
+      "displayName": "SocialDemo",
+      "description": "Complete room flow, entity/animation state sync, and replay sample.",
+      "path": "Samples~/SocialDemo"
+    }
+  ],
+  "keywords": [
+    "networking",
+    "multiplayer",
+    "kcp",
+    "tcp",
+    "lockstep",
+    "statesync",
+    "http",
+    "hotfix",
+    "mcp"
+  ],
+  "author": {
+    "name": "StarrDream",
+    "url": "https://github.com/StarrDream"
+  }
+}

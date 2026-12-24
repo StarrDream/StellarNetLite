@@ -1,0 +1,23 @@
+{
+  "name": "StellarNet.Editor",
+  "rootNamespace": "StellarNet.Lite.Editor",
+  "references": [
+    "StellarNet.Shared",
+    "StellarNet.Server",
+    "StellarNet.Client",
+    "StellarNet.Transports",
+    "StellarNet.UnityBridge",
+    "StellarNet.Extensions"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
