@@ -151,7 +151,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 150a8062ce0d5cc49a38f5423a58db3b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  characterModelPrefab: {fileID: 919132149155446097, guid: bdae5fd068ec4a8bb7da18b50381e9aa,
+  characterModelPrefab: {fileID: 919132149155446097, guid: 113881e5cb114327b07eeb5a094cfd54,
     type: 3}
   socialAnimatorController: {fileID: 9100000, guid: 1d65e139867b4d698650371f01175076,
     type: 2}

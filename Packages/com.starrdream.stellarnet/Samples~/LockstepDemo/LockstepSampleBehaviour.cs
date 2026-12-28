@@ -38,6 +38,8 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private const int MsgRoomState = 9609;
         private const int MsgMatchResult = 9610;
         private const int MsgReturnLobbyReq = 9611;
+        private const int MsgAddBotReq = 9612;
+        private const int MsgRemoveBotReq = 9613;
 
         private const int LogicTickRate = 20;
         private const float FixedStepSec = 1f / LogicTickRate;
@@ -54,7 +56,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         [Serializable] private sealed class JoinReqDto { public string Nickname; }
         [Serializable] private sealed class ReadyReqDto { public bool Ready; }
         [Serializable] private sealed class InputItemDto { public int PlayerId; public long MoveXRaw; public long MoveZRaw; public uint ActionButtons; }
-        [Serializable] private sealed class FramePacketDto { public int FrameId; public List<InputItemDto> Inputs = new List<InputItemDto>(); public List<PlayerMeta> JoinedPlayers = new List<PlayerMeta>(); }
+        [Serializable] private sealed class FramePacketDto { public int FrameId; public List<InputItemDto> Inputs = new List<InputItemDto>(); public List<PlayerMeta> JoinedPlayers = new List<PlayerMeta>(); public List<int> RemovedBotIds = new List<int>(); }
         [Serializable] private sealed class WelcomeDto { public int AssignedPlayerId; public ulong RandomSeed; public int TickRate; public int Phase; public int MatchDurationFrames; public List<PlayerMeta> Roster = new List<PlayerMeta>(); public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>(); }
         [Serializable] private sealed class RoomStateDto { public int Phase; public ulong RandomSeed; public int MatchDurationFrames; public List<PlayerMeta> Roster = new List<PlayerMeta>(); }
         [Serializable] private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
@@ -255,6 +257,8 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private readonly Dictionary<int, int> _hostConnToPid = new Dictionary<int, int>();
         private readonly Dictionary<int, PlayerMeta> _hostRoster = new Dictionary<int, PlayerMeta>();
         private readonly List<PlayerMeta> _hostPendingJoins = new List<PlayerMeta>();
+        private readonly List<int> _hostActiveBotIds = new List<int>();
+        private readonly List<int> _hostPendingBotRemovals = new List<int>();
         private readonly List<FramePacketDto> _hostHistory = new List<FramePacketDto>();
         private int _hostNextPid = 1;
         private int _hostPhase;
@@ -464,6 +468,16 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
         private void AddDeterministicBot()
         {
+            if (_mode == RunMode.ConsoleServer || _mode == RunMode.UnityHost)
+            {
+                if (_connected && _transport != null)
+                {
+                    SendToServer(MsgAddBotReq, new ReadyReqDto());
+                    AppendLog(T("[+ Bot] 已向服务端请求在下一确定性帧全端同步添加 Bot...", "[+ Bot] Requested server to inject deterministic Bot into next frame..."));
+                }
+                return;
+            }
+
             if (_sim == null) return;
             if (_sim.Bots.Count >= 6)
             {
@@ -473,32 +487,24 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
             int bid = _nextBotEntityId++;
             var meta = new PlayerMeta { PlayerId = bid, Nickname = BotNames[_sim.Bots.Count % BotNames.Length], Ready = true, IsBot = true };
-
-            if (_mode == RunMode.Solo)
-            {
-                _sim.EnsurePlayerSpawned(meta);
-                _soloSimB?.EnsurePlayerSpawned(meta);
-                AppendLog(T($"[+ Bot] 已添加确定性自由行动 Bot「{meta.Nickname}」(双端同步)", $"[+ Bot] Added deterministic Bot '{meta.Nickname}'"));
-            }
-            else if (_mode == RunMode.UnityHost)
-            {
-                _hostPendingJoins.Add(meta);
-                AppendLog(T($"[+ Bot] Host 已向下一确定性帧注入 Bot「{meta.Nickname}」", $"[+ Bot] Host injected Bot '{meta.Nickname}' into next frame"));
-            }
-            else
-            {
-                AppendLog(T("[提示] 联机模式下请由 Host 端或单机模式动态添加确定性 Bot，以保证全端哈希一致！", "[Tip] Add Bots in Solo or Unity Host mode to keep all clients deterministic!"));
-            }
+            _sim.EnsurePlayerSpawned(meta);
+            _soloSimB?.EnsurePlayerSpawned(meta);
+            AppendLog(T($"[+ Bot] 已添加确定性自由行动 Bot「{meta.Nickname}」(双端同步)", $"[+ Bot] Added deterministic Bot '{meta.Nickname}'"));
         }
 
         private void RemoveDeterministicBot()
         {
-            if (_sim == null || _sim.Bots.Count == 0) return;
-            if (_mode != RunMode.Solo)
+            if (_mode == RunMode.ConsoleServer || _mode == RunMode.UnityHost)
             {
-                AppendLog(T("[提示] 动态移除 Bot 仅在单机模式支持，避免联机中途破坏回放序列。", "[Tip] Removing Bots mid-match is available in Solo mode."));
+                if (_connected && _transport != null)
+                {
+                    SendToServer(MsgRemoveBotReq, new ReadyReqDto());
+                    AppendLog(T("[- Bot] 已向服务端请求在下一确定性帧全端同步移除 Bot...", "[- Bot] Requested server to remove Bot on next frame..."));
+                }
                 return;
             }
+
+            if (_sim == null || _sim.Bots.Count == 0) return;
             int bid = _sim.Bots[_sim.Bots.Count - 1].EntityId;
             _sim.RemoveBot(bid);
             _soloSimB?.RemoveBot(bid);
@@ -579,14 +585,22 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 _matchSeed = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 _hostServer = new LockstepFrameServer(_matchSeed, LogicTickRate);
                 _hostServer.OnDesyncDetected += r => BroadcastHost(MsgSyncStatus, new SyncStatusDto { FrameId = r.FrameId, Matched = false, OnlineCount = _hostConnToPid.Count, Detail = $"Frame #{r.FrameId}: P{r.PlayerA}!==P{r.PlayerB}" });
-                _hostHistory.Clear(); _hostPendingJoins.Clear();
+                _hostHistory.Clear(); _hostPendingJoins.Clear(); _hostActiveBotIds.Clear(); _hostPendingBotRemovals.Clear();
                 foreach (var m in _hostRoster.Values) { _hostServer.RegisterPlayer(m.PlayerId); _hostPendingJoins.Add(m); }
-                // Host 开局默认带 2 个确定性 Bot！
-                _hostPendingJoins.Add(new PlayerMeta { PlayerId = 100, Nickname = BotNames[0], Ready = true, IsBot = true });
-                _hostPendingJoins.Add(new PlayerMeta { PlayerId = 101, Nickname = BotNames[1], Ready = true, IsBot = true });
-                _nextBotEntityId = 102;
+                // Host 开局默认带 2 个全端同步确定性 Bot！
+                _nextBotEntityId = 100;
+                QueueHostAddBot();
+                QueueHostAddBot();
                 _hostPhase = 1;
                 BroadcastHostRoom();
+            }
+            else if (p.MsgId == MsgAddBotReq && _hostPhase == 1)
+            {
+                QueueHostAddBot();
+            }
+            else if (p.MsgId == MsgRemoveBotReq && _hostPhase == 1)
+            {
+                QueueHostRemoveBot();
             }
             else if (p.MsgId == MsgReturnLobbyReq)
             {
@@ -604,6 +618,22 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 var rep = JsonConvert.DeserializeObject<HashReportDto>(json);
                 if (rep != null) _hostServer.ReportClientStateHash(rep.FrameId, hpid, rep.StateHash, out _);
             }
+        }
+
+        private void QueueHostAddBot()
+        {
+            if (_hostActiveBotIds.Count >= 6) return;
+            int bid = _nextBotEntityId++;
+            _hostActiveBotIds.Add(bid);
+            _hostPendingJoins.Add(new PlayerMeta { PlayerId = bid, Nickname = BotNames[(_hostActiveBotIds.Count - 1) % BotNames.Length], Ready = true, IsBot = true });
+        }
+
+        private void QueueHostRemoveBot()
+        {
+            if (_hostActiveBotIds.Count == 0) return;
+            int bid = _hostActiveBotIds[_hostActiveBotIds.Count - 1];
+            _hostActiveBotIds.RemoveAt(_hostActiveBotIds.Count - 1);
+            _hostPendingBotRemovals.Add(bid);
         }
 
         private void BroadcastHostRoom() => BroadcastHost(MsgRoomState, new RoomStateDto { Phase = _hostPhase, RandomSeed = _matchSeed, MatchDurationFrames = DefaultMatchFrames, Roster = new List<PlayerMeta>(_hostRoster.Values) });
@@ -671,10 +701,26 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             if (_sim == null || _runner == null) return;
             _recordedFrames.Add(dto);
             _sim.ApplyJoinedPlayers(dto.JoinedPlayers);
+            ApplyBotRemovals(dto.RemovedBotIds);
             var fd = new LockstepFrameData { FrameId = dto.FrameId };
             for (int i = 0; i < dto.Inputs.Count; i++) fd.Inputs.Add(new LockstepPlayerInput { PlayerId = dto.Inputs[i].PlayerId, MoveXRaw = dto.Inputs[i].MoveXRaw, MoveZRaw = dto.Inputs[i].MoveZRaw, ActionMask = dto.Inputs[i].ActionButtons });
             _runner.EnqueueFrame(fd);
             _runner.PumpAvailableFrames(maxFramesOverride: 32);
+        }
+
+        private void ApplyBotRemovals(List<int> removedIds)
+        {
+            if (removedIds == null || removedIds.Count == 0 || _sim == null) return;
+            for (int i = 0; i < removedIds.Count; i++)
+            {
+                int bid = removedIds[i];
+                _sim.RemoveBot(bid);
+                if (_visuals.TryGetValue(bid, out AvatarVisual v))
+                {
+                    DestroyVisual(v);
+                    _visuals.Remove(bid);
+                }
+            }
         }
 
         private void EnterSettlement(string note)
@@ -737,6 +783,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     LockstepFrameData f = _hostServer.SealNextFrame();
                     var dto = new FramePacketDto { FrameId = f.FrameId };
                     if (_hostPendingJoins.Count > 0) { dto.JoinedPlayers.AddRange(_hostPendingJoins); _hostPendingJoins.Clear(); }
+                    if (_hostPendingBotRemovals.Count > 0) { dto.RemovedBotIds.AddRange(_hostPendingBotRemovals); _hostPendingBotRemovals.Clear(); }
                     for (int i = 0; i < f.Inputs.Count; i++) dto.Inputs.Add(new InputItemDto { PlayerId = f.Inputs[i].PlayerId, MoveXRaw = f.Inputs[i].MoveXRaw, MoveZRaw = f.Inputs[i].MoveZRaw, ActionButtons = f.Inputs[i].ActionMask });
                     _hostHistory.Add(dto);
                     BroadcastHost(MsgFrame, dto);
@@ -812,6 +859,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     {
                         FramePacketDto dto = _recordedFrames[_replayCursor++];
                         _sim.ApplyJoinedPlayers(dto.JoinedPlayers);
+                        ApplyBotRemovals(dto.RemovedBotIds);
                         var fd = new LockstepFrameData { FrameId = dto.FrameId };
                         for (int i = 0; i < dto.Inputs.Count; i++) fd.Inputs.Add(new LockstepPlayerInput { PlayerId = dto.Inputs[i].PlayerId, MoveXRaw = dto.Inputs[i].MoveXRaw, MoveZRaw = dto.Inputs[i].MoveZRaw, ActionMask = dto.Inputs[i].ActionButtons });
                         _runner.EnqueueFrame(fd); _runner.PumpAvailableFrames();
@@ -917,6 +965,18 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             if (characterModelPrefab != null)
             {
                 GameObject m = Instantiate(characterModelPrefab, root.transform);
+                m.name = "HumanF_Avatar";
+                Color bodyTint = (id == _localPlayerId)
+                    ? new Color(0.88f, 0.96f, 1.0f)
+                    : Color.Lerp(new Color(0.85f, 0.88f, 0.94f), c, 0.50f);
+                Material charMat = CreateSafeMaterial(bodyTint);
+                foreach (Renderer rend in m.GetComponentsInChildren<Renderer>(true))
+                {
+                    Material[] mats = new Material[Mathf.Max(1, rend.sharedMaterials.Length)];
+                    for (int k = 0; k < mats.Length; k++) mats[k] = charMat;
+                    rend.sharedMaterials = mats;
+                }
+
                 anim = m.GetComponentInChildren<Animator>() ?? m.AddComponent<Animator>();
                 anim.applyRootMotion = false;
                 anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;

@@ -15,8 +15,9 @@ using StellarNet.ServerHost.Samples.Database;
 namespace StellarNet.ServerHost.Samples.Lockstep
 {
     /// <summary>
-    /// 纯 C# 控制台帧同步竞技场服务端（完整闭环：登录入房 -> 准备 -> 20Hz 帧同步抢金币对局 -> 结算入库 -> 回放/返回大厅）。
-    /// 支持 KCP / TCP 真实网络，多开 Unity 客户端或独立 .exe 可直接连入同屏竞技。
+    /// 纯 C# 控制台帧同步竞技场服务端（完整闭环 + 全端 100% 同步的确定性自由行动 Bot）。
+    /// 任意客户端发送 MsgAddBotReq / MsgRemoveBotReq，服务端均在精确的下一权威逻辑帧下发 JoinedPlayers / RemovedBotIds，
+    /// 所有在线及晚加入追帧的客户端在同一逻辑帧执行完全一致的确定性 Bot 增删，确保 StateHash 100% 比特一致！
     /// </summary>
     public sealed class LockstepArenaConsoleServer : IDisposable
     {
@@ -31,80 +32,48 @@ namespace StellarNet.ServerHost.Samples.Lockstep
         private const int MsgRoomState = 9609;
         private const int MsgMatchResult = 9610;
         private const int MsgReturnLobbyReq = 9611;
+        private const int MsgAddBotReq = 9612;
+        private const int MsgRemoveBotReq = 9613;
 
         private const int LogicTickRate = 20;
-        private const int MatchDurationFrames = 20 * 20; // 20 秒一局完整闭环
+        private const int MatchDurationFrames = 30 * LogicTickRate; // 30 秒一局
 
-        [Serializable]
-        private sealed class PlayerMeta
-        {
-            public int PlayerId;
-            public string Nickname;
-            public bool Ready;
-        }
+        private static readonly string[] BotNames = { "Bot_Rex", "Bot_Kai", "Bot_Aria", "Bot_Zed", "Bot_Mei", "Bot_Leo" };
 
-        [Serializable]
-        private sealed class JoinReqDto { public string Nickname; }
-        [Serializable]
-        private sealed class ReadyReqDto { public bool Ready; }
-
-        [Serializable]
-        private sealed class InputItemDto
-        {
-            public int PlayerId;
-            public long MoveXRaw;
-            public long MoveZRaw;
-            public uint ActionButtons;
-        }
-
+        [Serializable] private sealed class PlayerMeta { public int PlayerId; public string Nickname = string.Empty; public bool Ready; public bool IsBot; }
+        [Serializable] private sealed class JoinReqDto { public string Nickname = string.Empty; }
+        [Serializable] private sealed class ReadyReqDto { public bool Ready; }
+        [Serializable] private sealed class InputItemDto { public int PlayerId; public long MoveXRaw; public long MoveZRaw; public uint ActionButtons; }
         [Serializable]
         private sealed class FramePacketDto
         {
             public int FrameId;
             public List<InputItemDto> Inputs = new List<InputItemDto>();
             public List<PlayerMeta> JoinedPlayers = new List<PlayerMeta>();
+            public List<int> RemovedBotIds = new List<int>();
         }
-
         [Serializable]
         private sealed class WelcomeDto
         {
             public int AssignedPlayerId;
             public ulong RandomSeed;
             public int TickRate;
-            public int Phase; // 0=Lobby, 1=Playing, 2=Settled
+            public int Phase;
             public int MatchDurationFrames;
             public List<PlayerMeta> Roster = new List<PlayerMeta>();
             public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>();
         }
-
         [Serializable]
         private sealed class RoomStateDto
         {
-            public int Phase; // 0=Lobby, 1=Playing, 2=Settled
+            public int Phase;
             public ulong RandomSeed;
             public int MatchDurationFrames;
             public List<PlayerMeta> Roster = new List<PlayerMeta>();
         }
-
-        [Serializable]
-        private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
-
-        [Serializable]
-        private sealed class SyncStatusDto
-        {
-            public int FrameId;
-            public bool Matched;
-            public int OnlineCount;
-            public string Detail;
-        }
-
-        [Serializable]
-        private sealed class MatchResultDto
-        {
-            public int TotalFrames;
-            public string Summary;
-            public List<string> PlayerNames = new List<string>();
-        }
+        [Serializable] private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
+        [Serializable] private sealed class SyncStatusDto { public int FrameId; public bool Matched; public int OnlineCount; public string Detail = string.Empty; }
+        [Serializable] private sealed class MatchResultDto { public int TotalFrames; public string Summary = string.Empty; public List<string> PlayerNames = new List<string>(); }
 
         private readonly DatabaseDemoService _db;
         private readonly INetworkTransport _transport;
@@ -114,13 +83,16 @@ namespace StellarNet.ServerHost.Samples.Lockstep
 
         private readonly Dictionary<int, int> _connToPlayer = new Dictionary<int, int>();
         private readonly Dictionary<int, PlayerMeta> _roster = new Dictionary<int, PlayerMeta>();
+        private readonly List<int> _activeBotIds = new List<int>();
         private readonly List<PlayerMeta> _pendingJoins = new List<PlayerMeta>();
+        private readonly List<int> _pendingBotRemovals = new List<int>();
         private readonly List<FramePacketDto> _historyFrames = new List<FramePacketDto>();
 
         private LockstepFrameServer _frameServer;
         private int _phase; // 0=Lobby, 1=Playing, 2=Settled
         private ulong _matchSeed = 20260501UL;
         private int _nextPlayerId = 1;
+        private int _nextBotId = 100;
         private uint _seq = 1;
         private bool _desyncFlag;
         private string _desyncDetail = string.Empty;
@@ -138,21 +110,11 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             _port = port;
             _useKcp = useKcp;
 
-            if (useKcp)
-            {
-                var kcp = new KcpTransportProvider();
-                kcp.Initialize();
-                _transport = kcp;
-            }
-            else
-            {
-                var tcp = new TcpTransportProvider();
-                tcp.Initialize();
-                _transport = tcp;
-            }
+            if (useKcp) { var kcp = new KcpTransportProvider(); kcp.Initialize(); _transport = kcp; }
+            else { var tcp = new TcpTransportProvider(); tcp.Initialize(); _transport = tcp; }
 
             _transport.ApplyConfig(new NetConfig { Ip = "0.0.0.0", Port = port, TickRate = LogicTickRate });
-            _transport.OnServerClientConnectedEvent += OnClientConnected;
+            _transport.OnServerClientConnectedEvent += cid => NetLogger.LogInfo("LockstepConsole", $"玩家物理接入: ConnId={cid}");
             _transport.OnServerClientDisconnectedEvent += OnClientDisconnected;
             _transport.OnServerReceivePacketEvent += OnReceivePacket;
         }
@@ -163,7 +125,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             _running = true;
             _loopThread = new Thread(ServerLoop) { IsBackground = true, Name = "LockstepConsoleServerLoop" };
             _loopThread.Start();
-            NetLogger.LogInfo("LockstepConsole", $"帧同步竞技场服务端已启动: {(_useKcp ? "KCP" : "TCP")} Port={_port} (20Hz 闭环房间)");
+            NetLogger.LogInfo("LockstepConsole", $"帧同步竞技场服务端已启动: {(_useKcp ? "KCP" : "TCP")} Port={_port} (支持全端同步确定性 Bot)");
         }
 
         private void ServerLoop()
@@ -174,10 +136,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
 
             while (_running)
             {
-                if (_transport is IServerTransportPump pump)
-                {
-                    pump.PumpServer();
-                }
+                if (_transport is IServerTransportPump pump) pump.PumpServer();
 
                 double nowMs = sw.Elapsed.TotalMilliseconds;
                 if (_phase == 1 && nowMs >= nextFrameMs)
@@ -202,30 +161,19 @@ namespace StellarNet.ServerHost.Samples.Lockstep
 
                 LockstepFrameData sealedFrame = _frameServer.SealNextFrame();
                 var dto = new FramePacketDto { FrameId = sealedFrame.FrameId };
-                if (_pendingJoins.Count > 0)
-                {
-                    dto.JoinedPlayers.AddRange(_pendingJoins);
-                    _pendingJoins.Clear();
-                }
+                if (_pendingJoins.Count > 0) { dto.JoinedPlayers.AddRange(_pendingJoins); _pendingJoins.Clear(); }
+                if (_pendingBotRemovals.Count > 0) { dto.RemovedBotIds.AddRange(_pendingBotRemovals); _pendingBotRemovals.Clear(); }
+
                 for (int i = 0; i < sealedFrame.Inputs.Count; i++)
                 {
                     LockstepPlayerInput inp = sealedFrame.Inputs[i];
-                    dto.Inputs.Add(new InputItemDto
-                    {
-                        PlayerId = inp.PlayerId,
-                        MoveXRaw = inp.MoveXRaw,
-                        MoveZRaw = inp.MoveZRaw,
-                        ActionButtons = inp.ActionMask
-                    });
+                    dto.Inputs.Add(new InputItemDto { PlayerId = inp.PlayerId, MoveXRaw = inp.MoveXRaw, MoveZRaw = inp.MoveZRaw, ActionButtons = inp.ActionMask });
                 }
 
                 _historyFrames.Add(dto);
                 Broadcast(MsgFrame, dto);
 
-                if (sealedFrame.FrameId >= MatchDurationFrames)
-                {
-                    FinishMatchLocked();
-                }
+                if (sealedFrame.FrameId >= MatchDurationFrames) FinishMatchLocked();
             }
         }
 
@@ -237,17 +185,14 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             {
                 _desyncFlag = true;
                 _desyncDetail = $"Frame #{report.FrameId}: P{report.PlayerA}={report.HashA:X16} vs P{report.PlayerB}={report.HashB:X16}";
-                Broadcast(MsgSyncStatus, new SyncStatusDto
-                {
-                    FrameId = report.FrameId,
-                    Matched = false,
-                    OnlineCount = _connToPlayer.Count,
-                    Detail = _desyncDetail
-                });
+                Broadcast(MsgSyncStatus, new SyncStatusDto { FrameId = report.FrameId, Matched = false, OnlineCount = _connToPlayer.Count, Detail = _desyncDetail });
             };
 
             _historyFrames.Clear();
             _pendingJoins.Clear();
+            _pendingBotRemovals.Clear();
+            _activeBotIds.Clear();
+            _nextBotId = 100;
             _desyncFlag = false;
             _desyncDetail = string.Empty;
 
@@ -257,9 +202,32 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                 _pendingJoins.Add(meta);
             }
 
+            // 开局默认注入 2 个全端同步的确定性自由行动 Bot
+            QueueAddBotLocked();
+            QueueAddBotLocked();
+
             _phase = 1;
             BroadcastRoomStateLocked();
-            NetLogger.LogInfo("LockstepConsole", $"对局正式开始! Players={_roster.Count}, Seed={_matchSeed}, Duration={MatchDurationFrames} frames");
+            NetLogger.LogInfo("LockstepConsole", $"对局开始! Humans={_roster.Count}, Bots={_activeBotIds.Count}, Seed={_matchSeed}");
+        }
+
+        private void QueueAddBotLocked()
+        {
+            if (_activeBotIds.Count >= 6) return;
+            int bid = _nextBotId++;
+            var bot = new PlayerMeta { PlayerId = bid, Nickname = BotNames[_activeBotIds.Count % BotNames.Length], Ready = true, IsBot = true };
+            _activeBotIds.Add(bid);
+            _pendingJoins.Add(bot);
+            NetLogger.LogInfo("LockstepConsole", $"已向下一确定性帧注入 Bot: {bot.Nickname} (Id={bid})");
+        }
+
+        private void QueueRemoveBotLocked()
+        {
+            if (_activeBotIds.Count == 0) return;
+            int bid = _activeBotIds[_activeBotIds.Count - 1];
+            _activeBotIds.RemoveAt(_activeBotIds.Count - 1);
+            _pendingBotRemovals.Add(bid);
+            NetLogger.LogInfo("LockstepConsole", $"已向下一确定性帧广播移除 Bot: Id={bid}");
         }
 
         private void FinishMatchLocked()
@@ -270,11 +238,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             {
                 names.Add(m.Nickname);
                 m.Ready = false;
-                if (_db != null)
-                {
-                    // 自动将参战奖励异步写入数据库，形成完整闭环
-                    _ = _db.RecordMatchResultAsync(m.Nickname, isWinner: m.PlayerId == 1, rewardGold: 150);
-                }
+                if (_db != null) _ = _db.RecordMatchResultAsync(m.Nickname, isWinner: m.PlayerId == 1, rewardGold: 150);
             }
 
             BroadcastRoomStateLocked();
@@ -284,12 +248,6 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                 Summary = $"对局完成 ({_historyFrames.Count} 帧确定性模拟结束)，战绩与奖励已写入数据库！",
                 PlayerNames = names
             });
-            NetLogger.LogInfo("LockstepConsole", $"对局结束并已结算入库: TotalFrames={_historyFrames.Count}");
-        }
-
-        private void OnClientConnected(int connId)
-        {
-            NetLogger.LogInfo("LockstepConsole", $"玩家物理接入: ConnId={connId}");
         }
 
         private void OnClientDisconnected(int connId)
@@ -300,15 +258,8 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                 {
                     _connToPlayer.Remove(connId);
                     _roster.Remove(pid);
-                    if (_connToPlayer.Count == 0)
-                    {
-                        _phase = 0;
-                        _historyFrames.Clear();
-                    }
-                    else
-                    {
-                        BroadcastRoomStateLocked();
-                    }
+                    if (_connToPlayer.Count == 0) { _phase = 0; _historyFrames.Clear(); _activeBotIds.Clear(); }
+                    else BroadcastRoomStateLocked();
                 }
             }
         }
@@ -328,12 +279,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                         var req = JsonConvert.DeserializeObject<JoinReqDto>(json) ?? new JoinReqDto { Nickname = "Hero" };
                         int pid = _nextPlayerId++;
                         _connToPlayer[connId] = pid;
-                        var meta = new PlayerMeta
-                        {
-                            PlayerId = pid,
-                            Nickname = string.IsNullOrWhiteSpace(req.Nickname) ? "Hero_" + pid : req.Nickname.Trim(),
-                            Ready = false
-                        };
+                        var meta = new PlayerMeta { PlayerId = pid, Nickname = string.IsNullOrWhiteSpace(req.Nickname) ? "Hero_" + pid : req.Nickname.Trim(), Ready = false, IsBot = false };
                         _roster[pid] = meta;
 
                         if (_phase == 1 && _frameServer != null)
@@ -342,19 +288,13 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                             _pendingJoins.Add(meta);
                         }
 
-                        var welcome = new WelcomeDto
+                        Send(connId, MsgWelcome, new WelcomeDto
                         {
-                            AssignedPlayerId = pid,
-                            RandomSeed = _matchSeed,
-                            TickRate = LogicTickRate,
-                            Phase = _phase,
-                            MatchDurationFrames = MatchDurationFrames,
-                            Roster = new List<PlayerMeta>(_roster.Values),
+                            AssignedPlayerId = pid, RandomSeed = _matchSeed, TickRate = LogicTickRate, Phase = _phase,
+                            MatchDurationFrames = MatchDurationFrames, Roster = new List<PlayerMeta>(_roster.Values),
                             HistoryFrames = _phase == 1 ? new List<FramePacketDto>(_historyFrames) : new List<FramePacketDto>()
-                        };
-                        Send(connId, MsgWelcome, welcome);
+                        });
                         BroadcastRoomStateLocked();
-                        NetLogger.LogInfo("LockstepConsole", $"玩家 {meta.Nickname} 加入房间 (P{pid}), 当前阶段={_phase}, 追帧数={welcome.HistoryFrames.Count}");
                         break;
                     }
                     case MsgReadyReq:
@@ -369,18 +309,24 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                     }
                     case MsgStartMatchReq:
                     {
-                        if (_phase != 1 && _roster.Count > 0)
-                        {
-                            StartMatchLocked();
-                        }
+                        if (_phase != 1 && _roster.Count > 0) StartMatchLocked();
                         break;
                     }
                     case MsgReturnLobbyReq:
                     {
-                        _phase = 0;
-                        _historyFrames.Clear();
+                        _phase = 0; _historyFrames.Clear(); _activeBotIds.Clear();
                         foreach (var m in _roster.Values) m.Ready = false;
                         BroadcastRoomStateLocked();
+                        break;
+                    }
+                    case MsgAddBotReq:
+                    {
+                        if (_phase == 1) QueueAddBotLocked();
+                        break;
+                    }
+                    case MsgRemoveBotReq:
+                    {
+                        if (_phase == 1) QueueRemoveBotLocked();
                         break;
                     }
                     case MsgInput:
@@ -388,16 +334,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                         if (_phase == 1 && _frameServer != null && _connToPlayer.TryGetValue(connId, out int pid))
                         {
                             var inp = JsonConvert.DeserializeObject<InputItemDto>(json);
-                            if (inp != null)
-                            {
-                                _frameServer.SubmitInput(new LockstepPlayerInput
-                                {
-                                    PlayerId = pid,
-                                    MoveXRaw = inp.MoveXRaw,
-                                    MoveZRaw = inp.MoveZRaw,
-                                    ActionMask = inp.ActionButtons
-                                });
-                            }
+                            if (inp != null) _frameServer.SubmitInput(new LockstepPlayerInput { PlayerId = pid, MoveXRaw = inp.MoveXRaw, MoveZRaw = inp.MoveZRaw, ActionMask = inp.ActionButtons });
                         }
                         break;
                     }
@@ -411,13 +348,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                                 _frameServer.ReportClientStateHash(rep.FrameId, pid, rep.StateHash, out _);
                                 if (rep.FrameId % 20 == 0)
                                 {
-                                    Broadcast(MsgSyncStatus, new SyncStatusDto
-                                    {
-                                        FrameId = rep.FrameId,
-                                        Matched = !_desyncFlag,
-                                        OnlineCount = _connToPlayer.Count,
-                                        Detail = _desyncFlag ? _desyncDetail : "OK"
-                                    });
+                                    Broadcast(MsgSyncStatus, new SyncStatusDto { FrameId = rep.FrameId, Matched = !_desyncFlag, OnlineCount = _connToPlayer.Count, Detail = _desyncFlag ? _desyncDetail : "OK" });
                                 }
                             }
                         }
@@ -427,16 +358,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             }
         }
 
-        private void BroadcastRoomStateLocked()
-        {
-            Broadcast(MsgRoomState, new RoomStateDto
-            {
-                Phase = _phase,
-                RandomSeed = _matchSeed,
-                MatchDurationFrames = MatchDurationFrames,
-                Roster = new List<PlayerMeta>(_roster.Values)
-            });
-        }
+        private void BroadcastRoomStateLocked() => Broadcast(MsgRoomState, new RoomStateDto { Phase = _phase, RandomSeed = _matchSeed, MatchDurationFrames = MatchDurationFrames, Roster = new List<PlayerMeta>(_roster.Values) });
 
         private void Send(int connId, int msgId, object dto)
         {
@@ -448,10 +370,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
         {
             if (_connToPlayer.Count == 0) return;
             byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto));
-            foreach (int connId in _connToPlayer.Keys)
-            {
-                _transport.SendToClient(connId, new Packet(_seq++, msgId, NetScope.Global, string.Empty, bytes, bytes.Length));
-            }
+            foreach (int connId in _connToPlayer.Keys) _transport.SendToClient(connId, new Packet(_seq++, msgId, NetScope.Global, string.Empty, bytes, bytes.Length));
         }
 
         public void Dispose()

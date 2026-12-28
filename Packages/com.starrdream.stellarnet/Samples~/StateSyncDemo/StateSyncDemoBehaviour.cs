@@ -33,6 +33,8 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         private const int MsgPlazaMove = 9703;
         private const int MsgPlazaSnapshot = 9704;
         private const int MsgPlazaChat = 9705;
+        private const int MsgPlazaAddBot = 9706;
+        private const int MsgPlazaRemoveBot = 9707;
 
         [Header("3D 角色与动画素材 (由场景自动绑定)")]
         [SerializeField] private GameObject characterModelPrefab;
@@ -51,10 +53,10 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         // ==================== StateSync 2.0 协议 DTO (对接 :7785) ====================
         [Serializable] private sealed class PlazaJoinDto { public string Account; public string Skin; }
         [Serializable] private sealed class PlazaWelcomeDto { public int EntityId; public float AoiRadius; }
-        [Serializable] private sealed class PlazaMoveDto { public float X; public float Z; public float Yaw; public byte AnimState; }
+        [Serializable] private sealed class PlazaMoveDto { public float X; public float Z; public float Yaw; public byte AnimState; public string BubbleText; }
         [Serializable] private sealed class PlazaChatDto { public string Sender; public string Text; }
-        [Serializable] private sealed class PlazaEntitySnapDto { public int EntityId; public string Account; public string Skin; public byte[] QuantizedState; public byte AnimState; }
-        [Serializable] private sealed class PlazaSnapshotBatchDto { public int ServerTick; public int VisibleCount; public int TotalOnline; public List<PlazaEntitySnapDto> Entities = new List<PlazaEntitySnapDto>(); }
+        [Serializable] private sealed class PlazaEntitySnapDto { public int EntityId; public string Account; public bool IsBot; public byte[] QuantizedState; public byte AnimState; public string BubbleText; }
+        [Serializable] private sealed class PlazaSnapshotBatchDto { public int ServerTick; public int VisibleCount; public int TotalOnline; public int BotCount; public List<PlazaEntitySnapDto> Entities = new List<PlazaEntitySnapDto>(); }
 
         private sealed class AvatarActor
         {
@@ -88,9 +90,17 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             public int ConnId;
             public int EntityId;
             public string Account;
+            public bool IsBot;
             public NetVector3 Pos;
             public float Yaw;
             public byte AnimState;
+            public string BubbleText = string.Empty;
+            public float BubbleExpireAt;
+            // Bot 权威漫游数据 (仅 Host 服务端逻辑使用)
+            public Vector3 BotWaypoint;
+            public bool BotMoving;
+            public float BotDecisionTimer;
+            public float BotEmoteUntil;
         }
 
         // ==================== 运行状态 ====================
@@ -110,7 +120,9 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         private readonly List<int> _hostVisibleScratch = new List<int>(64);
         private readonly Dictionary<int, HostClientRecord> _hostByConn = new Dictionary<int, HostClientRecord>();
         private readonly Dictionary<int, HostClientRecord> _hostByEntity = new Dictionary<int, HostClientRecord>();
+        private readonly List<HostClientRecord> _hostBots = new List<HostClientRecord>();
         private int _hostNextEntityId = 100;
+        private int _hostNextBotId = 500;
         private int _hostTick;
         private float _hostSnapAccum;
 
@@ -118,9 +130,11 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         private int _localEntityId = 1;
         private AvatarActor _localActor;
         private readonly Dictionary<int, AvatarActor> _remoteActors = new Dictionary<int, AvatarActor>();
-        private readonly List<AvatarActor> _bots = new List<AvatarActor>();
+        private readonly List<AvatarActor> _bots = new List<AvatarActor>(); // 仅 OfflineLocal 模式使用，在线模式全部由服务端权威同步!
         private int _nextBotId = 500;
+        private int _syncedBotCount;
         private float _moveSendAccum;
+        private string _pendingBubbleToSync = string.Empty;
         private int _aoiVisibleCount = 1;
         private int _aoiTotalCount = 1;
         private int _quantizedBytes = 28;
@@ -227,10 +241,7 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
 
             // 创建玩家本人角色（严格仅玩家手动控制！）
             _localActor = SpawnActor(1, _account, isLocal: true, isBot: false, new Vector3(0f, 0f, -2f), AccentPalette[0]);
-
-            // 默认添加 2 个自由行动的 Bot 让广场立刻生动起来（随时可增删）
-            AddFreeRoamingBot();
-            AddFreeRoamingBot();
+            _syncedBotCount = 0;
 
             if (mode == RunMode.ConsoleServer || mode == RunMode.UnityHost)
             {
@@ -244,7 +255,13 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 {
                     _hostByConn.Clear();
                     _hostByEntity.Clear();
+                    _hostBots.Clear();
                     _hostAoi.Clear();
+                    _hostNextEntityId = 100;
+                    _hostNextBotId = 500;
+                    // Host 服务端权威预置 2 个 Bot，所有客户端通过快照看到完全一样的 Bot！
+                    SpawnHostAuthoritativeBot();
+                    SpawnHostAuthoritativeBot();
                     _transport.OnServerClientDisconnectedEvent += OnHostDisconnected;
                     _transport.OnServerReceivePacketEvent += OnHostReceive;
                 }
@@ -252,25 +269,27 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 _transport.OnClientConnectedEvent += () =>
                 {
                     _onlineConnected = true;
-                    SendClientPacket(MsgPlazaJoin, new PlazaJoinDto { Account = _account, Skin = "worker" });
-                    AppendLog(T($"[StateSync 2.0 已连接] {_ip}:{_plazaPort} ({(_useKcp ? "KCP" : "TCP")})，AOI + 28B 量化同步已启用！",
-                        $"[StateSync 2.0 Connected] {_ip}:{_plazaPort} ({(_useKcp ? "KCP" : "TCP")}) AOI + 28B Quantizer active!"));
+                    SendClientPacket(MsgPlazaJoin, new PlazaJoinDto { Account = _account, Skin = "humanf" });
+                    AppendLog(T($"[StateSync 2.0 已连接] {_ip}:{_plazaPort} ({(_useKcp ? "KCP" : "TCP")})，全端权威同步已启用！",
+                        $"[StateSync 2.0 Connected] {_ip}:{_plazaPort} ({(_useKcp ? "KCP" : "TCP")}) authoritative sync active!"));
                 };
                 _transport.OnClientDisconnectedEvent += () =>
                 {
                     _onlineConnected = false;
-                    AppendLog(T("[网络提示] StateSync 连接已断开，本地与 Bot 仍可继续演示。", "[Network] StateSync disconnected."));
+                    AppendLog(T("[网络提示] StateSync 连接已断开。", "[Network] StateSync disconnected."));
                 };
                 _transport.OnClientReceivePacketEvent += OnClientReceive;
 
                 if (mode == RunMode.UnityHost) _transport.StartHost();
                 else _transport.StartClient();
 
-                // 尝试自动连接纯 C# 控制台服的 HTTP 弱联网端口 (:18080)
                 await TryHttpLoginAsync();
             }
             else
             {
+                // 纯单机离线模式：本地创建 2 个自由行动 Bot
+                AddFreeRoamingBot();
+                AddFreeRoamingBot();
                 AppendLog(T("[单机体验就绪] WASD 控制你的角色移动，[1] 摆手打招呼，[2] 交谈互动，可随时增删自由行动 Bot！",
                     "[Local Ready] WASD to steer your character, [1] Wave, [2] Talk, add/remove free-roaming Bots anytime!"));
             }
@@ -305,6 +324,18 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
 
         private void AddFreeRoamingBot()
         {
+            // 在线联机模式（纯 C# 控制台服 或 Unity Host）：统一发给服务端权威生成并同步给所有客户端！
+            if (_mode == RunMode.ConsoleServer || _mode == RunMode.UnityHost)
+            {
+                if (_onlineConnected && _transport != null)
+                {
+                    SendClientPacket(MsgPlazaAddBot, new PlazaJoinDto());
+                    AppendLog(T("[+ Bot] 已向服务端请求添加全端同步的自由行动 Bot...", "[+ Bot] Requested server to spawn synced Bot..."));
+                }
+                return;
+            }
+
+            // 纯单机离线模式：本地生成
             if (_bots.Count >= 8)
             {
                 AppendLog(T("[提示] 广场最多同时存在 8 个自由行动 Bot。", "[Limit] Max 8 free-roaming Bots in plaza."));
@@ -322,20 +353,125 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             _bots.Add(bot);
 
             ShowBubble(bot, T("你好呀!", "Hello!"), 2.2f);
-            TriggerEmote(bot, 2); // 出生先挥手打招呼！
+            TriggerEmote(bot, 2);
             UpdateTopInfo();
             AppendLog(T($"[+ Bot] 已添加自由行动角色「{name}」（当前共 {_bots.Count} 个 Bot）", $"[+ Bot] Spawned free-roaming '{name}' (Total: {_bots.Count})"));
         }
 
         private void RemoveLastBot()
         {
+            if (_mode == RunMode.ConsoleServer || _mode == RunMode.UnityHost)
+            {
+                if (_onlineConnected && _transport != null)
+                {
+                    SendClientPacket(MsgPlazaRemoveBot, new PlazaJoinDto());
+                    AppendLog(T("[- Bot] 已向服务端请求移除 Bot...", "[- Bot] Requested server to remove Bot..."));
+                }
+                return;
+            }
+
             if (_bots.Count == 0) return;
             AvatarActor last = _bots[_bots.Count - 1];
             _bots.RemoveAt(_bots.Count - 1);
-            if (_mode == RunMode.UnityHost) _hostAoi.RemoveEntity(last.EntityId);
             DestroyActor(last);
             UpdateTopInfo();
             AppendLog(T($"[- Bot] 已移除 {last.DisplayName}（剩余 {_bots.Count} 个 Bot）", $"[- Bot] Removed {last.DisplayName} (Remaining: {_bots.Count})"));
+        }
+
+        private void SpawnHostAuthoritativeBot()
+        {
+            if (_hostBots.Count >= 8) return;
+            int id = _hostNextBotId++;
+            var bot = new HostClientRecord
+            {
+                ConnId = -1,
+                EntityId = id,
+                Account = "Bot · " + BotNames[_hostBots.Count % BotNames.Length],
+                IsBot = true,
+                Pos = new NetVector3(UnityEngine.Random.Range(-5.5f, 5.5f), 0f, UnityEngine.Random.Range(-3.2f, 3.2f)),
+                BotWaypoint = PickRandomPlazaPoint(),
+                BotMoving = true,
+                BotDecisionTimer = UnityEngine.Random.Range(2.5f, 5.0f),
+                AnimState = 2,
+                BotEmoteUntil = Time.time + 2.0f,
+                BubbleText = T("你好呀!", "Hi!"),
+                BubbleExpireAt = Time.time + 2.2f
+            };
+            _hostBots.Add(bot);
+            _hostByEntity[bot.EntityId] = bot;
+            _hostAoi.UpdateEntity(bot.EntityId, bot.Pos);
+        }
+
+        private void RemoveHostAuthoritativeBot()
+        {
+            if (_hostBots.Count == 0) return;
+            HostClientRecord last = _hostBots[_hostBots.Count - 1];
+            _hostBots.RemoveAt(_hostBots.Count - 1);
+            _hostByEntity.Remove(last.EntityId);
+            _hostAoi.RemoveEntity(last.EntityId);
+        }
+
+        private void TickHostAuthoritativeBots(float dt)
+        {
+            for (int i = 0; i < _hostBots.Count; i++)
+            {
+                HostClientRecord bot = _hostBots[i];
+                if (Time.time > bot.BubbleExpireAt) bot.BubbleText = string.Empty;
+                if (Time.time < bot.BotEmoteUntil) continue;
+
+                bot.BotDecisionTimer -= dt;
+                Vector3 cur = new Vector3(bot.Pos.X, 0f, bot.Pos.Z);
+                if (bot.BotMoving)
+                {
+                    Vector3 diff = bot.BotWaypoint - cur;
+                    diff.y = 0f;
+                    float dist = diff.magnitude;
+                    if (dist < 0.35f || bot.BotDecisionTimer <= 0f)
+                    {
+                        bot.BotMoving = false;
+                        bot.BotDecisionTimer = UnityEngine.Random.Range(1.8f, 4.0f);
+                        float roll = UnityEngine.Random.value;
+                        if (roll < 0.38f)
+                        {
+                            bot.AnimState = 2;
+                            bot.BotEmoteUntil = Time.time + 2.1f;
+                            bot.BubbleText = T("你好!", "Hi!");
+                            bot.BubbleExpireAt = Time.time + 2.1f;
+                        }
+                        else if (roll < 0.62f)
+                        {
+                            bot.AnimState = 3;
+                            bot.BotEmoteUntil = Time.time + 2.8f;
+                            bot.BubbleText = T("广场真热闹!", "Nice plaza!");
+                            bot.BubbleExpireAt = Time.time + 2.6f;
+                        }
+                        else
+                        {
+                            bot.AnimState = 0;
+                        }
+                    }
+                    else
+                    {
+                        Vector3 dir = diff / dist;
+                        cur += dir * (2.8f * dt);
+                        bot.Pos = new NetVector3(Mathf.Clamp(cur.x, -7.8f, 7.8f), 0f, Mathf.Clamp(cur.z, -4.6f, 4.6f));
+                        bot.Yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+                        bot.AnimState = 1;
+                    }
+                }
+                else
+                {
+                    bot.AnimState = 0;
+                    if (bot.BotDecisionTimer <= 0f)
+                    {
+                        bot.BotWaypoint = PickRandomPlazaPoint();
+                        bot.BotMoving = true;
+                        bot.BotDecisionTimer = UnityEngine.Random.Range(3.0f, 6.0f);
+                    }
+                }
+
+                _hostAoi.UpdateEntity(bot.EntityId, bot.Pos);
+            }
         }
 
         private void UpdateBots(float dt)
@@ -430,11 +566,12 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             if (_mode == RunMode.UnityHost && _transport is IServerTransportPump pump)
             {
                 pump.PumpServer();
+                TickHostAuthoritativeBots(Time.deltaTime);
                 TickHostAoiSnapshots();
             }
 
             UpdateLocalPlayerManualControl(Time.deltaTime);
-            UpdateBots(Time.deltaTime);
+            if (_mode == RunMode.OfflineLocal) UpdateBots(Time.deltaTime);
             UpdateRemoteActors(Time.deltaTime);
             UpdateCameraFollow(Time.deltaTime);
             UpdateTopInfo();
@@ -454,12 +591,16 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 if (Input.GetKeyDown(KeyCode.Alpha1))
                 {
                     TriggerEmote(_localActor, 2);
-                    ShowBubble(_localActor, T("👋 大家好!", "👋 Hello everyone!"), 2.2f);
+                    string b = T("大家好!", "Hello!");
+                    ShowBubble(_localActor, b, 2.2f);
+                    _pendingBubbleToSync = b;
                 }
                 else if (Input.GetKeyDown(KeyCode.Alpha2))
                 {
                     TriggerEmote(_localActor, 3);
-                    ShowBubble(_localActor, T("💬 一起来聊聊吧!", "💬 Let's chat!"), 2.8f);
+                    string b = T("聊聊吧!", "Let's talk!");
+                    ShowBubble(_localActor, b, 2.8f);
+                    _pendingBubbleToSync = b;
                 }
             }
 
@@ -500,12 +641,15 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 if (_moveSendAccum >= 0.05f)
                 {
                     _moveSendAccum = 0f;
+                    string bub = _pendingBubbleToSync;
+                    _pendingBubbleToSync = string.Empty;
                     SendClientPacket(MsgPlazaMove, new PlazaMoveDto
                     {
                         X = _localActor.Position.x,
                         Z = _localActor.Position.z,
                         Yaw = _localActor.Yaw,
-                        AnimState = _localActor.AnimState
+                        AnimState = _localActor.AnimState,
+                        BubbleText = bub
                     });
                 }
             }
@@ -593,6 +737,7 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                     mvRec.Pos = new NetVector3(mv.X, 0f, mv.Z);
                     mvRec.Yaw = mv.Yaw;
                     mvRec.AnimState = mv.AnimState;
+                    if (!string.IsNullOrEmpty(mv.BubbleText)) { mvRec.BubbleText = mv.BubbleText; mvRec.BubbleExpireAt = Time.time + 2.4f; }
                     _hostAoi.UpdateEntity(mvRec.EntityId, mvRec.Pos);
                 }
             }
@@ -601,8 +746,17 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 var chat = JsonConvert.DeserializeObject<PlazaChatDto>(json);
                 if (chat != null)
                 {
+                    if (_hostByConn.TryGetValue(connId, out HostClientRecord sp)) { sp.BubbleText = chat.Text; sp.BubbleExpireAt = Time.time + 3.0f; }
                     foreach (int cid in _hostByConn.Keys) SendHostPacket(cid, MsgPlazaChat, chat);
                 }
+            }
+            else if (p.MsgId == MsgPlazaAddBot)
+            {
+                SpawnHostAuthoritativeBot();
+            }
+            else if (p.MsgId == MsgPlazaRemoveBot)
+            {
+                RemoveHostAuthoritativeBot();
             }
         }
 
@@ -613,49 +767,30 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             _hostSnapAccum = 0f;
             _hostTick++;
 
-            // 也将 Host 侧自由 Bot 注册到 AOI 中，让多开连入的客户端也能实时看到同一批 Bot 漫步与打招呼！
-            for (int i = 0; i < _bots.Count; i++)
-            {
-                _hostAoi.UpdateEntity(_bots[i].EntityId, new NetVector3(_bots[i].Position.x, 0f, _bots[i].Position.z));
-            }
-
             foreach (HostClientRecord viewer in _hostByConn.Values)
             {
-                _hostAoi.QueryRadius(viewer.Pos, 15f, _hostVisibleScratch);
+                _hostAoi.QueryRadius(viewer.Pos, 18f, _hostVisibleScratch);
                 var batch = new PlazaSnapshotBatchDto
                 {
                     ServerTick = _hostTick,
                     VisibleCount = _hostVisibleScratch.Count,
-                    TotalOnline = _hostByConn.Count + _bots.Count
+                    TotalOnline = _hostByConn.Count + _hostBots.Count,
+                    BotCount = _hostBots.Count
                 };
 
                 for (int i = 0; i < _hostVisibleScratch.Count; i++)
                 {
                     int tid = _hostVisibleScratch[i];
-                    if (_hostByEntity.TryGetValue(tid, out HostClientRecord target))
+                    if (!_hostByEntity.TryGetValue(tid, out HostClientRecord target)) continue;
+                    batch.Entities.Add(new PlazaEntitySnapDto
                     {
-                        batch.Entities.Add(new PlazaEntitySnapDto
-                        {
-                            EntityId = target.EntityId,
-                            Account = target.Account,
-                            QuantizedState = EncodeQuantized(target.EntityId, target.Pos, target.Yaw),
-                            AnimState = target.AnimState
-                        });
-                    }
-                    else
-                    {
-                        AvatarActor bot = _bots.Find(b => b.EntityId == tid);
-                        if (bot != null)
-                        {
-                            batch.Entities.Add(new PlazaEntitySnapDto
-                            {
-                                EntityId = bot.EntityId,
-                                Account = bot.DisplayName,
-                                QuantizedState = EncodeQuantized(bot.EntityId, new NetVector3(bot.Position.x, 0f, bot.Position.z), bot.Yaw),
-                                AnimState = bot.AnimState
-                            });
-                        }
-                    }
+                        EntityId = target.EntityId,
+                        Account = target.Account,
+                        IsBot = target.IsBot,
+                        QuantizedState = EncodeQuantized(target.EntityId, target.Pos, target.Yaw),
+                        AnimState = target.AnimState,
+                        BubbleText = Time.time < target.BubbleExpireAt ? target.BubbleText : string.Empty
+                    });
                 }
 
                 SendHostPacket(viewer.ConnId, MsgPlazaSnapshot, batch);
@@ -695,13 +830,13 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 if (batch == null) return;
                 _aoiVisibleCount = batch.VisibleCount;
                 _aoiTotalCount = batch.TotalOnline;
+                _syncedBotCount = batch.BotCount;
 
                 var alive = new HashSet<int>();
                 for (int i = 0; i < batch.Entities.Count; i++)
                 {
                     PlazaEntitySnapDto e = batch.Entities[i];
                     if (e.EntityId == _localEntityId) continue;
-                    if (_bots.Exists(b => b.EntityId == e.EntityId)) continue; // Host 自己已本地渲染的 Bot 不重复生成
 
                     alive.Add(e.EntityId);
                     if (e.QuantizedState != null && e.QuantizedState.Length > 0) _quantizedBytes = e.QuantizedState.Length;
@@ -716,12 +851,13 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                     if (!_remoteActors.TryGetValue(e.EntityId, out AvatarActor r))
                     {
                         Color col = AccentPalette[Math.Abs(e.EntityId) % AccentPalette.Length];
-                        r = SpawnActor(e.EntityId, e.Account, isLocal: false, isBot: false, new Vector3(delta.Position.X, 0f, delta.Position.Z), col);
+                        r = SpawnActor(e.EntityId, e.Account, isLocal: false, isBot: e.IsBot, new Vector3(delta.Position.X, 0f, delta.Position.Z), col);
                         _remoteActors[e.EntityId] = r;
                     }
                     r.TargetPosition = new Vector3(delta.Position.X, 0f, delta.Position.Z);
                     r.TargetRotation = new Quaternion(delta.Rotation.X, delta.Rotation.Y, delta.Rotation.Z, delta.Rotation.W);
                     r.AnimState = e.AnimState;
+                    if (!string.IsNullOrEmpty(e.BubbleText)) ShowBubble(r, e.BubbleText, 1.5f);
                 }
 
                 // 清理离开 AOI 或离线的远端角色
@@ -911,15 +1047,27 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             ring.transform.localScale = new Vector3(1.15f, 0.02f, 1.15f);
             ring.GetComponent<Renderer>().material = CreateSafeMaterial(ringColor);
 
-            // 实例化真实带贴图的人形角色 (worker.fbx + Social.controller, 关闭 RootMotion)
+            // 实例化原生配套人形模型 (HumanF_Model.fbx + Social.controller，自动赋 URP 立体材质确保清晰无粉红)
             Animator anim = null;
             if (characterModelPrefab != null)
             {
                 GameObject model = Instantiate(characterModelPrefab, root.transform);
-                model.name = "CharacterModel";
+                model.name = "HumanF_Avatar";
                 model.transform.localPosition = Vector3.zero;
                 model.transform.localRotation = Quaternion.identity;
                 model.transform.localScale = Vector3.one;
+
+                // 为 HumanF_Model 赋清爽的 URP Lit 角色材质，清晰区分玩家本人、远端玩家与 Bot
+                Color bodyTint = isLocal
+                    ? new Color(0.88f, 0.96f, 1.0f)
+                    : Color.Lerp(new Color(0.85f, 0.88f, 0.94f), ringColor, 0.48f);
+                Material charMat = CreateSafeMaterial(bodyTint);
+                foreach (Renderer rend in model.GetComponentsInChildren<Renderer>(true))
+                {
+                    Material[] mats = new Material[Mathf.Max(1, rend.sharedMaterials.Length)];
+                    for (int m = 0; m < mats.Length; m++) mats[m] = charMat;
+                    rend.sharedMaterials = mats;
+                }
 
                 anim = model.GetComponentInChildren<Animator>() ?? model.AddComponent<Animator>();
                 anim.applyRootMotion = false;
@@ -1210,12 +1358,13 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         private void UpdateTopInfo()
         {
             if (_topInfoText == null || !_hudRoot.activeSelf) return;
+            int botCount = _onlineConnected ? _syncedBotCount : _bots.Count;
             int totalVis = _onlineConnected ? _aoiVisibleCount : (1 + _bots.Count);
             int totalAll = _onlineConnected ? _aoiTotalCount : (1 + _bots.Count);
             _topInfoText.text = T(
-                $"StateSync 2.0 广场  ·  {_account} ({_gold}G)  ·  AOI 可见 {totalVis}/{totalAll}  ·  量化 {_quantizedBytes}B  ·  Bot: {_bots.Count}",
-                $"StateSync 2.0 Plaza  ·  {_account} ({_gold}G)  ·  AOI {totalVis}/{totalAll}  ·  {_quantizedBytes}B  ·  Bots: {_bots.Count}");
-            if (_botCountText != null) _botCountText.text = T($"+ 添加 Bot ({_bots.Count})", $"+ Add Bot ({_bots.Count})");
+                $"StateSync 2.0 广场  ·  {_account} ({_gold}G)  ·  AOI 可见 {totalVis}/{totalAll}  ·  量化 {_quantizedBytes}B  ·  Bot: {botCount}",
+                $"StateSync 2.0 Plaza  ·  {_account} ({_gold}G)  ·  AOI {totalVis}/{totalAll}  ·  {_quantizedBytes}B  ·  Bots: {botCount}");
+            if (_botCountText != null) _botCountText.text = T($"+ 添加 Bot ({botCount})", $"+ Add Bot ({botCount})");
         }
 
         #endregion
