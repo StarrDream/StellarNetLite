@@ -50,6 +50,11 @@ namespace StellarNet.Lite.Client.Core
         public ClientGlobalDispatcher GlobalDispatcher { get; } = new ClientGlobalDispatcher();
 
         /// <summary>
+        /// 实例级强类型事件总线（供多实例隔离使用）。
+        /// </summary>
+        public ClientEventBus Events { get; } = new ClientEventBus();
+
+        /// <summary>
         /// 当前在线房间或沙盒房间。
         /// </summary>
         public ClientRoom CurrentRoom { get; private set; }
@@ -486,6 +491,7 @@ namespace StellarNet.Lite.Client.Core
             }
 
             _disposeCallbacks.Clear();
+            Events.Clear();
         }
     }
 }

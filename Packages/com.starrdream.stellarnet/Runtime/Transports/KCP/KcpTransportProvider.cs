@@ -5,16 +5,22 @@ using kcp2k;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Transports.Common;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 using ErrorCode = kcp2k.ErrorCode;
 
 namespace StellarNet.Lite.Transports.KCP
 {
     /// <summary>
-    /// 基于 kcp2k 的 KCP 传输层实现。
+    /// 基于 kcp2k 的 KCP 传输层实现（同时支持 Unity MonoBehaviour 与纯 .NET 8 宿主）。
     /// </summary>
+#if UNITY_5_3_OR_NEWER
     [DisallowMultipleComponent]
-    public class KcpTransportProvider : MonoBehaviour, INetworkTransport, IServerTransportPump
+    public class KcpTransportProvider : MonoBehaviour, INetworkTransport, IServerTransportPump, IDisposable
+#else
+    public class KcpTransportProvider : INetworkTransport, IServerTransportPump, IDisposable
+#endif
     {
         #region 物理事件契约
 
@@ -32,7 +38,9 @@ namespace StellarNet.Lite.Transports.KCP
 
         #endregion
 
+#if UNITY_5_3_OR_NEWER
         [Header("KCP 核心配置 (生产级预设)")] [Tooltip("NoDelay=true, Interval=10, Resend=2, NC=1 (极速模式)")]
+#endif
         public KcpConfig KcpConfig = new KcpConfig(
             DualMode: false,
             RecvBufferSize: 1024 * 1024 * 8,
@@ -76,13 +84,23 @@ namespace StellarNet.Lite.Transports.KCP
             NetLogger.LogInfo("KcpTransportProvider", $"KCP 传输层配置已应用. IP:{config.Ip}, Port:{config.Port}");
         }
 
-        private void Awake()
+        /// <summary>
+        /// 初始化传输层日志回调与调度器（纯 .NET 宿主可直接调用）。
+        /// </summary>
+        public void Initialize()
         {
-            UnityPlayerLoopDispatcher.EnsureInstalled();
+            MainThreadDispatcher.EnsureInstalled();
             Log.Info = (msg) => NetLogger.LogInfo("kcp2k", msg);
             Log.Warning = (msg) => NetLogger.LogWarning("kcp2k", msg);
             Log.Error = (msg) => NetLogger.LogError("kcp2k", msg);
         }
+
+#if UNITY_5_3_OR_NEWER
+        private void Awake()
+        {
+            Initialize();
+        }
+#endif
 
         private string DescribeKcpRuntime()
         {
@@ -98,11 +116,18 @@ namespace StellarNet.Lite.Transports.KCP
             }
         }
 
-        private void OnDestroy()
+        public void Dispose()
         {
             StopServer();
             StopClient();
         }
+
+#if UNITY_5_3_OR_NEWER
+        private void OnDestroy()
+        {
+            Dispose();
+        }
+#endif
 
         #region 服务端控制
 
@@ -180,7 +205,7 @@ namespace StellarNet.Lite.Transports.KCP
         public void StartClient()
         {
             if (_appConfig == null) return;
-            UnityPlayerLoopDispatcher.EnsureInstalled();
+            MainThreadDispatcher.EnsureInstalled();
 
             // 允许在逻辑层活跃但物理层断开的场景下，重新发起物理连接，保障断线重连机制的可靠性。
             if (_isClientActive)
@@ -237,14 +262,14 @@ namespace StellarNet.Lite.Transports.KCP
         private void OnClientConnected()
         {
             _isPhysicalConnected = true;
-            UnityPlayerLoopDispatcher.ExecuteOrPost(() => { OnClientConnectedEvent?.Invoke(); });
+            MainThreadDispatcher.ExecuteOrPost(() => { OnClientConnectedEvent?.Invoke(); });
         }
 
         private void OnClientDisconnected()
         {
             _isPhysicalConnected = false;
             Interlocked.Increment(ref _clientKcpDisconnects);
-            UnityPlayerLoopDispatcher.ExecuteOrPost(() => { OnClientDisconnectedEvent?.Invoke(); });
+            MainThreadDispatcher.ExecuteOrPost(() => { OnClientDisconnectedEvent?.Invoke(); });
         }
 
         private void OnClientDataReceived(ArraySegment<byte> message, KcpChannel channel)
@@ -256,7 +281,7 @@ namespace StellarNet.Lite.Transports.KCP
                 byte[] safePayload = new byte[packet.PayloadLength];
                 Buffer.BlockCopy(packet.Payload, packet.PayloadOffset, safePayload, 0, packet.PayloadLength);
                 Packet safePacket = new Packet(packet.Seq, packet.MsgId, packet.Scope, packet.RoomId, safePayload, packet.PayloadLength);
-                UnityPlayerLoopDispatcher.ExecuteOrPost(() => OnClientReceivePacketEvent?.Invoke(safePacket));
+                MainThreadDispatcher.ExecuteOrPost(() => OnClientReceivePacketEvent?.Invoke(safePacket));
             }
             else
             {
@@ -341,7 +366,7 @@ namespace StellarNet.Lite.Transports.KCP
             }
 
             // 客户端 KCP 泵统一挂到 PlayerLoop，避免依赖组件自己的 Update。
-            _clientPumpRegistrationId = UnityPlayerLoopDispatcher.RegisterRecurring(PumpClient);
+            _clientPumpRegistrationId = MainThreadDispatcher.RegisterRecurring(PumpClient);
         }
 
         private void UnregisterClientPump()
@@ -351,7 +376,7 @@ namespace StellarNet.Lite.Transports.KCP
                 return;
             }
 
-            UnityPlayerLoopDispatcher.UnregisterRecurring(_clientPumpRegistrationId);
+            MainThreadDispatcher.UnregisterRecurring(_clientPumpRegistrationId);
             _clientPumpRegistrationId = 0;
         }
 

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 
 namespace StellarNet.Lite.Client.Core.Events
 {
@@ -14,6 +16,7 @@ namespace StellarNet.Lite.Client.Core.Events
         /// </summary>
         void UnRegister();
 
+#if UNITY_5_3_OR_NEWER
         /// <summary>
         /// 在 GameObject 销毁时执行注销。
         /// </summary>
@@ -23,6 +26,7 @@ namespace StellarNet.Lite.Client.Core.Events
         /// 在 MonoBehaviour 禁用时执行注销。
         /// </summary>
         IUnRegister UnRegisterWhenMonoDisable(MonoBehaviour mono);
+#endif
     }
 
     /// <summary>
@@ -52,6 +56,7 @@ namespace StellarNet.Lite.Client.Core.Events
             _onUnRegister = null;
         }
 
+#if UNITY_5_3_OR_NEWER
         /// <summary>
         /// 在 GameObject 销毁时执行注销。
         /// </summary>
@@ -93,8 +98,10 @@ namespace StellarNet.Lite.Client.Core.Events
             trigger.Add(this);
             return this;
         }
+#endif
     }
 
+#if UNITY_5_3_OR_NEWER
     /// <summary>
     /// 在 GameObject 销毁时批量注销事件。
     /// </summary>
@@ -170,4 +177,5 @@ namespace StellarNet.Lite.Client.Core.Events
             _unRegisters.Clear();
         }
     }
+#endif
 }

@@ -8,15 +8,21 @@ using System.Threading.Tasks;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Transports.Common;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 
 namespace StellarNet.Lite.Transports.TCP
 {
     /// <summary>
-    /// 基于 TcpClient/TcpListener 的 TCP 传输层实现。
+    /// 基于 TcpClient/TcpListener 的 TCP 传输层实现（同时支持 Unity MonoBehaviour 与纯 .NET 8 宿主）。
     /// </summary>
+#if UNITY_5_3_OR_NEWER
     [DisallowMultipleComponent]
-    public class TcpTransportProvider : MonoBehaviour, INetworkTransport, IServerTransportPump
+    public class TcpTransportProvider : MonoBehaviour, INetworkTransport, IServerTransportPump, IDisposable
+#else
+    public class TcpTransportProvider : INetworkTransport, IServerTransportPump, IDisposable
+#endif
     {
         public event Action OnServerStartedEvent;
         public event Action OnServerStoppedEvent;
@@ -123,16 +129,28 @@ namespace StellarNet.Lite.Transports.TCP
             _appConfig = config;
         }
 
-        private void Awake()
+        public void Initialize()
         {
-            UnityPlayerLoopDispatcher.EnsureInstalled();
+            MainThreadDispatcher.EnsureInstalled();
         }
 
-        private void OnDestroy()
+        public void Dispose()
         {
             StopServer();
             StopClient();
         }
+
+#if UNITY_5_3_OR_NEWER
+        private void Awake()
+        {
+            Initialize();
+        }
+
+        private void OnDestroy()
+        {
+            Dispose();
+        }
+#endif
 
         #region 服务端
 
@@ -344,7 +362,7 @@ namespace StellarNet.Lite.Transports.TCP
         public void StartClient()
         {
             if (_appConfig == null) return;
-            UnityPlayerLoopDispatcher.EnsureInstalled();
+            MainThreadDispatcher.EnsureInstalled();
 
             if (_isClientActive)
             {
@@ -410,7 +428,7 @@ namespace StellarNet.Lite.Transports.TCP
                 _isClientConnecting = false;
 
                 NetLogger.LogInfo("TcpTransportProvider", $"TCP client connected -> {host}:{port}");
-                UnityPlayerLoopDispatcher.ExecuteOrPost(() => OnClientConnectedEvent?.Invoke());
+                MainThreadDispatcher.ExecuteOrPost(() => OnClientConnectedEvent?.Invoke());
 
                 _ = ReceiveClientDataAsync(clientStream, clientCts.Token);
             }
@@ -430,7 +448,7 @@ namespace StellarNet.Lite.Transports.TCP
 
                 if (_isClientActive)
                 {
-                    UnityPlayerLoopDispatcher.ExecuteOrPost(() => OnClientDisconnectedEvent?.Invoke());
+                    MainThreadDispatcher.ExecuteOrPost(() => OnClientDisconnectedEvent?.Invoke());
                 }
             }
             finally
@@ -465,7 +483,7 @@ namespace StellarNet.Lite.Transports.TCP
 
             NetLogger.LogInfo("TcpTransportProvider", "TCP 客户端已停止");
             NetLogger.LogInfo("TcpTransportProvider", $"TCP client metrics. Recv:{Interlocked.Read(ref _clientTcpTotalPackets)}, DecodeFail:{Interlocked.Read(ref _clientTcpDeserializeFailures)}, Disconnects:{Interlocked.Read(ref _clientTcpDisconnects)}, ConnectFailures:{Interlocked.Read(ref _clientTcpConnectFailures)}, WriteFailures:{Interlocked.Read(ref _clientTcpWriteFailures)}, QueueAborts:{Interlocked.Read(ref _clientTcpSendQueueAborts)}");
-            UnityPlayerLoopDispatcher.ExecuteOrPost(() =>
+            MainThreadDispatcher.ExecuteOrPost(() =>
             {
                 OnClientDisconnectedEvent?.Invoke();
                 OnClientStoppedEvent?.Invoke();
@@ -495,7 +513,7 @@ namespace StellarNet.Lite.Transports.TCP
             _clientCts = null;
             _client = null;
 
-            UnityPlayerLoopDispatcher.ExecuteOrPost(() => { OnClientDisconnectedEvent?.Invoke(); });
+            MainThreadDispatcher.ExecuteOrPost(() => { OnClientDisconnectedEvent?.Invoke(); });
         }
 
         private void CleanupClientTransportOnly()
@@ -545,7 +563,7 @@ namespace StellarNet.Lite.Transports.TCP
                             Packet safePacket = new Packet(packet.Seq, packet.MsgId, packet.Scope, packet.RoomId, safePayload, packet.PayloadLength);
 
                             // 后台线程只负责解包，真正进入客户端逻辑仍通过统一调度器回主线程。
-                            UnityPlayerLoopDispatcher.ExecuteOrPost(() => OnClientReceivePacketEvent?.Invoke(safePacket));
+                            MainThreadDispatcher.ExecuteOrPost(() => OnClientReceivePacketEvent?.Invoke(safePacket));
                         }
                         else
                         {

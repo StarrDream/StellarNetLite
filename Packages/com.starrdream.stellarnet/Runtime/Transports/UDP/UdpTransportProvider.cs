@@ -8,16 +8,22 @@ using System.Threading.Tasks;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Transports.Common;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 
 namespace StellarNet.Lite.Transports.UDP
 {
     /// <summary>
-    /// 基于 UdpClient 的 UDP 传输层实现。
+    /// 基于 UdpClient 的 UDP 传输层实现（同时支持 Unity MonoBehaviour 与纯 .NET 8 宿主）。
     /// 仅用于教学和实验，不适合直接承载生产业务链路。
     /// </summary>
+#if UNITY_5_3_OR_NEWER
     [DisallowMultipleComponent]
-    public class UdpTransportProvider : MonoBehaviour, INetworkTransport
+    public class UdpTransportProvider : MonoBehaviour, INetworkTransport, IDisposable
+#else
+    public class UdpTransportProvider : INetworkTransport, IDisposable
+#endif
     {
         public event Action OnServerStartedEvent;
         public event Action OnServerStoppedEvent;
@@ -52,16 +58,28 @@ namespace StellarNet.Lite.Transports.UDP
             _appConfig = config;
         }
 
-        private void Awake()
+        public void Initialize()
         {
-            UnityPlayerLoopDispatcher.EnsureInstalled();
+            MainThreadDispatcher.EnsureInstalled();
         }
 
-        private void OnDestroy()
+        public void Dispose()
         {
             StopServer();
             StopClient();
         }
+
+#if UNITY_5_3_OR_NEWER
+        private void Awake()
+        {
+            Initialize();
+        }
+
+        private void OnDestroy()
+        {
+            Dispose();
+        }
+#endif
 
         #region 服务端
 
@@ -146,7 +164,7 @@ namespace StellarNet.Lite.Transports.UDP
         public void StartClient()
         {
             if (_appConfig == null) return;
-            UnityPlayerLoopDispatcher.EnsureInstalled();
+            MainThreadDispatcher.EnsureInstalled();
 
             if (_isClientActive)
             {
@@ -170,7 +188,7 @@ namespace StellarNet.Lite.Transports.UDP
                 NetLogger.LogWarning("UdpTransportProvider", $"[警告] UDP 客户端已启动。目标: {_appConfig.Ip}:{_appConfig.Port}");
 
                 // UDP 客户端上层事件也统一回到 PlayerLoop 主线程阶段。
-                UnityPlayerLoopDispatcher.ExecuteOrPost(() =>
+                MainThreadDispatcher.ExecuteOrPost(() =>
                 {
                     if (!_isClientActive)
                     {
@@ -201,7 +219,7 @@ namespace StellarNet.Lite.Transports.UDP
             _clientUdp = null;
 
             NetLogger.LogInfo("UdpTransportProvider", "UDP 客户端已停止");
-            UnityPlayerLoopDispatcher.ExecuteOrPost(() =>
+            MainThreadDispatcher.ExecuteOrPost(() =>
             {
                 OnClientDisconnectedEvent?.Invoke();
                 OnClientStoppedEvent?.Invoke();
@@ -217,7 +235,7 @@ namespace StellarNet.Lite.Transports.UDP
             _clientUdp?.Close();
             _clientUdp = null;
 
-            UnityPlayerLoopDispatcher.ExecuteOrPost(() => { OnClientDisconnectedEvent?.Invoke(); });
+            MainThreadDispatcher.ExecuteOrPost(() => { OnClientDisconnectedEvent?.Invoke(); });
         }
 
         private async Task ReceiveClientDataAsync(CancellationToken token)
@@ -235,7 +253,7 @@ namespace StellarNet.Lite.Transports.UDP
                         Packet safePacket = new Packet(packet.Seq, packet.MsgId, packet.Scope, packet.RoomId, safePayload, packet.PayloadLength);
 
                         // 保持和 TCP/KCP 一致：后台线程收包，主线程执行上层回调。
-                        UnityPlayerLoopDispatcher.ExecuteOrPost(() => OnClientReceivePacketEvent?.Invoke(safePacket));
+                        MainThreadDispatcher.ExecuteOrPost(() => OnClientReceivePacketEvent?.Invoke(safePacket));
                     }
                 }
             }

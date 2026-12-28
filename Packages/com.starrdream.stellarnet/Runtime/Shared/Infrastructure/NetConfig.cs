@@ -2,8 +2,6 @@
 using System.IO;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
-using UnityEngine;
-using UnityEngine.Networking;
 
 namespace StellarNet.Lite.Shared.Infrastructure
 {
@@ -147,10 +145,10 @@ namespace StellarNet.Lite.Shared.Infrastructure
                 return ConfigRootPath.StreamingAssets;
             }
 
-            if (Application.platform == RuntimePlatform.Android)
+            if (StellarNetEnvironment.RequiresAsyncStreamingRead)
             {
-                string bootstrapJson = await ReadViaWebRequestAsync(bootstrapPath);
-                return DeserializeRuntimeRootOrDefault(bootstrapJson, bootstrapPath, "Android 运行时根目录异步读取");
+                string bootstrapJson = await StellarNetEnvironment.ReadStreamingTextAsync(bootstrapPath);
+                return DeserializeRuntimeRootOrDefault(bootstrapJson, bootstrapPath, "异步流式运行时根目录读取");
             }
 
             if (!File.Exists(bootstrapPath))
@@ -173,11 +171,11 @@ namespace StellarNet.Lite.Shared.Infrastructure
                 return ConfigRootPath.StreamingAssets;
             }
 
-            if (Application.platform == RuntimePlatform.Android)
+            if (StellarNetEnvironment.RequiresAsyncStreamingRead)
             {
                 NetLogger.LogWarning(
                     "NetConfigLoader",
-                    "Android 平台禁止同步读取 StreamingAssets 根目录引导文件，已回退默认根目录 StreamingAssets。");
+                    "当前平台禁止同步读取 StreamingAssets 根目录引导文件，已回退默认根目录 StreamingAssets。");
                 return ConfigRootPath.StreamingAssets;
             }
 
@@ -203,10 +201,10 @@ namespace StellarNet.Lite.Shared.Infrastructure
                 return CreateDefaultConfigWithLog("异步读取路径为空");
             }
 
-            if (rootPath == ConfigRootPath.StreamingAssets && Application.platform == RuntimePlatform.Android)
+            if (rootPath == ConfigRootPath.StreamingAssets && StellarNetEnvironment.RequiresAsyncStreamingRead)
             {
-                string androidJson = await ReadViaWebRequestAsync(fullPath);
-                return DeserializeOrDefault(androidJson, fullPath, "Android StreamingAssets 异步读取");
+                string androidJson = await StellarNetEnvironment.ReadStreamingTextAsync(fullPath);
+                return DeserializeOrDefault(androidJson, fullPath, "异步流式 StreamingAssets 读取");
             }
 
             if (!File.Exists(fullPath))
@@ -231,12 +229,12 @@ namespace StellarNet.Lite.Shared.Infrastructure
         /// </summary>
         public static NetConfig LoadServerConfigSync(ConfigRootPath rootPath)
         {
-            if (rootPath == ConfigRootPath.StreamingAssets && Application.platform == RuntimePlatform.Android)
+            if (rootPath == ConfigRootPath.StreamingAssets && StellarNetEnvironment.RequiresAsyncStreamingRead)
             {
                 NetLogger.LogWarning(
                     "NetConfigLoader",
-                    "Android 平台禁止同步读取 StreamingAssets，已回退默认配置。请改用 LoadAsync 异步加载后覆盖。");
-                return CreateDefaultConfigWithLog("Android 同步读取 StreamingAssets 被阻断");
+                    "当前平台禁止同步读取 StreamingAssets，已回退默认配置。请改用 LoadAsync 异步加载后覆盖。");
+                return CreateDefaultConfigWithLog("当前平台同步读取 StreamingAssets 被阻断");
             }
 
             string fullPath = GetFullPath(rootPath);
@@ -268,8 +266,8 @@ namespace StellarNet.Lite.Shared.Infrastructure
         private static string GetFullPath(ConfigRootPath rootPath)
         {
             string basePath = rootPath == ConfigRootPath.StreamingAssets
-                ? Application.streamingAssetsPath
-                : Application.persistentDataPath;
+                ? StellarNetEnvironment.StreamingAssetsPath
+                : StellarNetEnvironment.PersistentDataPath;
 
             if (string.IsNullOrEmpty(basePath))
             {
@@ -284,12 +282,12 @@ namespace StellarNet.Lite.Shared.Infrastructure
         /// </summary>
         private static string GetRuntimeRootFullPath()
         {
-            if (string.IsNullOrEmpty(Application.streamingAssetsPath))
+            if (string.IsNullOrEmpty(StellarNetEnvironment.StreamingAssetsPath))
             {
                 return string.Empty;
             }
 
-            return Path.Combine(Application.streamingAssetsPath, ConfigFolderName, RuntimeRootFileName).Replace("\\", "/");
+            return Path.Combine(StellarNetEnvironment.StreamingAssetsPath, ConfigFolderName, RuntimeRootFileName).Replace("\\", "/");
         }
 
         /// <summary>
@@ -430,36 +428,6 @@ namespace StellarNet.Lite.Shared.Infrastructure
         {
             NetLogger.LogInfo("NetConfigLoader", $"返回默认配置。Reason:{reason}");
             return new NetConfig();
-        }
-
-        /// <summary>
-        /// 通过 UnityWebRequest 读取 Android StreamingAssets 文件。
-        /// </summary>
-        private static async Task<string> ReadViaWebRequestAsync(string url)
-        {
-            if (string.IsNullOrEmpty(url))
-            {
-                NetLogger.LogError("NetConfigLoader", "WebRequest 读取失败: url 为空");
-                return string.Empty;
-            }
-
-            using (var request = UnityWebRequest.Get(url))
-            {
-                var operation = request.SendWebRequest();
-                while (!operation.isDone)
-                {
-                    await Task.Yield();
-                }
-
-                if (request.result == UnityWebRequest.Result.ConnectionError ||
-                    request.result == UnityWebRequest.Result.ProtocolError)
-                {
-                    NetLogger.LogError("NetConfigLoader", $"WebRequest 读取失败: {request.error}, Url:{url}");
-                    return string.Empty;
-                }
-
-                return request.downloadHandler != null ? request.downloadHandler.text : string.Empty;
-            }
         }
 
 #if UNITY_EDITOR

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 
 namespace StellarNet.Lite.Client.Core.Events
 {
@@ -143,6 +145,7 @@ namespace StellarNet.Lite.Client.Core.Events
                     RecycleToken(this);
                 }
 
+#if UNITY_5_3_OR_NEWER
                 /// <summary>
                 /// 在 GameObject 销毁时执行注销。
                 /// </summary>
@@ -184,6 +187,7 @@ namespace StellarNet.Lite.Client.Core.Events
                     trigger.Add(this);
                     return this;
                 }
+#endif
             }
         }
     }
