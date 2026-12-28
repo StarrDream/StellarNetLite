@@ -12,6 +12,26 @@ namespace StellarNet.Lite.Editor
     /// </summary>
     public static class StellarNetSampleBuilder
     {
+        [MenuItem("StellarNetLite/Launch Pure C# Console Server (.NET 8)", false, 490)]
+        public static void LaunchPureCSharpConsoleServer()
+        {
+            string pkgRoot = Path.GetFullPath("Packages/com.starrdream.stellarnet");
+            string batPath = Path.Combine(pkgRoot, "ServerTemplate~", "RunServer.bat");
+            if (!File.Exists(batPath))
+            {
+                Debug.LogError("[StellarNetSampleBuilder] 未找到 RunServer.bat: " + batPath);
+                return;
+            }
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = batPath,
+                WorkingDirectory = Path.GetDirectoryName(batPath),
+                UseShellExecute = true
+            });
+            Debug.Log("[StellarNetSampleBuilder] 已启动纯 C# (.NET 8) 控制台服务端窗口: " + batPath);
+        }
+
         [MenuItem("StellarNetLite/Build Multi-Client Samples/1. Build SocialDemo (StateSync & Replay)", false, 501)]
         public static void BuildSocialDemo()
         {
@@ -24,7 +44,13 @@ namespace StellarNet.Lite.Editor
             BuildSampleBySceneName("LockstepDemo", "LockstepDemo");
         }
 
-        [MenuItem("StellarNetLite/Build Multi-Client Samples/3. Build HttpWeakNetDemo (3D Avatar Shop & HTTP)", false, 503)]
+        [MenuItem("StellarNetLite/Build Multi-Client Samples/3. Build HybridSyncDemo (HTTP + StateSync + Lockstep)", false, 503)]
+        public static void BuildHybridSyncDemo()
+        {
+            BuildSampleBySceneName("HybridSyncDemo", "HybridSyncDemo");
+        }
+
+        [MenuItem("StellarNetLite/Build Multi-Client Samples/4. Build HttpWeakNetDemo (3D Avatar Shop & HTTP)", false, 504)]
         public static void BuildHttpWeakNetDemo()
         {
             BuildSampleBySceneName("HttpWeakNetDemo", "HttpWeakNetDemo");

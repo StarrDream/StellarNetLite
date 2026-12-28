@@ -1,0 +1,8 @@
+{
+  "Provider": 2,
+  "ConnectionString": "mongodb://127.0.0.1:27017",
+  "DatabaseName": "stellarnet",
+  "LocalJsonDirectory": "",
+  "AutoFlushIntervalSeconds": 10,
+  "CommandTimeoutSeconds": 15
+}

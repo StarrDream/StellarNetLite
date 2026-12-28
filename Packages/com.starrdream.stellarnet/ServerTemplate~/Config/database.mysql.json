@@ -1,0 +1,8 @@
+{
+  "Provider": 1,
+  "ConnectionString": "Server=127.0.0.1;Port=3306;Database=stellarnet;Uid=root;Pwd=stellarnet123;SslMode=None;",
+  "DatabaseName": "stellarnet",
+  "LocalJsonDirectory": "",
+  "AutoFlushIntervalSeconds": 10,
+  "CommandTimeoutSeconds": 15
+}

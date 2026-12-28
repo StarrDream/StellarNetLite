@@ -24,6 +24,9 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
         public bool OwnWorkerSkin { get; set; }
         public bool OwnWaveEmote { get; set; }
         public bool OwnDanceEmote { get; set; }
+        public int Wins { get; set; }
+        public int MatchesPlayed { get; set; }
+        public int UnreadMailCount { get; set; } = 1;
     }
 
     [HttpRoute("/api/demo/login", HttpMethodType.Post, allowAnonymous: true)]
@@ -33,11 +36,27 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
         public string Token;
         public string Account;
         public int Gold;
+        public int Wins;
+        public int MatchesPlayed;
         public long Version;
         public string EquippedSkin;
         public bool OwnWorkerSkin;
         public bool OwnWaveEmote;
         public bool OwnDanceEmote;
+        public int UnreadMailCount;
+    }
+
+    // 【客户端请求自定义接口范例】与纯 C# 控制台服务端 HttpWeakNetDemoServer.cs 中的 /api/demo/mail/claim 完全对应
+    [HttpRoute("/api/demo/mail/claim", HttpMethodType.Post, allowAnonymous: false)]
+    public sealed class DemoClaimMailReq { public string MailId; }
+    public sealed class DemoClaimMailResp
+    {
+        public string MailId;
+        public int RewardGold;
+        public int TotalGold;
+        public int RemainingMails;
+        public long Version;
+        public string Message;
     }
 
     [HttpRoute("/api/demo/buy", HttpMethodType.Post, allowAnonymous: false)]
@@ -112,6 +131,8 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
         private bool _ownWorker;
         private bool _ownWave;
         private bool _ownDance;
+        private int _wins;
+        private int _unreadMails = 1;
 
         // 3D 角色展示台
         private GameObject _stageRoot;
@@ -288,9 +309,37 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
                     EquippedSkin = doc.EquippedSkin ?? "human",
                     OwnWorkerSkin = doc.OwnWorkerSkin,
                     OwnWaveEmote = doc.OwnWaveEmote,
-                    OwnDanceEmote = doc.OwnDanceEmote
+                    OwnDanceEmote = doc.OwnDanceEmote,
+                    Wins = doc.Wins,
+                    MatchesPlayed = doc.MatchesPlayed,
+                    UnreadMailCount = doc.UnreadMailCount
                 };
             }, allowAnonymous: true);
+
+            // 【服务端新增接口教学范例】（与纯 C# 控制台服保持 100% 同一接口，Host/InMemory 也能直接演示）
+            _router.Register<DemoClaimMailReq, DemoClaimMailResp>("/api/demo/mail/claim", HttpMethodType.Post, async (ctx, req) =>
+            {
+                PlayerWalletDoc doc = await _walletRepo.GetAsync(ctx.UserId);
+                if (doc == null || doc.UnreadMailCount <= 0)
+                {
+                    throw new HttpBusinessException(1010, T("当前没有可领取的新手邮件附件", "No unread mail rewards left"), 400);
+                }
+
+                doc.UnreadMailCount -= 1;
+                doc.Gold += 300;
+                CasWriteResult cas = await _walletRepo.CompareAndSwapAsync(doc, doc.Version);
+                if (!cas.Success) throw new HttpBusinessException(1002, cas.Error, 409);
+
+                return new DemoClaimMailResp
+                {
+                    MailId = string.IsNullOrEmpty(req.MailId) ? "welcome_01" : req.MailId,
+                    RewardGold = 300,
+                    TotalGold = doc.Gold,
+                    RemainingMails = doc.UnreadMailCount,
+                    Version = cas.CurrentVersion,
+                    Message = T("成功领取新手邮件附件 +300G！", "Claimed welcome mail reward +300G!")
+                };
+            }, allowAnonymous: false);
 
             _router.Register<DemoBuyReq, DemoBuyResp>("/api/demo/buy", HttpMethodType.Post, async (ctx, req) =>
             {
@@ -408,6 +457,8 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
                 _ownWorker = res.Data.OwnWorkerSkin;
                 _ownWave = res.Data.OwnWaveEmote;
                 _ownDance = res.Data.OwnDanceEmote;
+                _wins = res.Data.Wins;
+                _unreadMails = res.Data.UnreadMailCount;
 
                 SpawnAvatarModel(_equippedSkin);
                 AppendLog(T(
@@ -418,6 +469,36 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
             else
             {
                 AppendLog(T($"[登录失败] HTTP {res.StatusCode}: {res.ErrorMessage}", $"[Login Failed] HTTP {res.StatusCode}: {res.ErrorMessage}"));
+            }
+
+            UpdateStatusText();
+        }
+
+        /// <summary>
+        /// 【客户端调用新增接口范例】一行代码调用服务端新增的 POST /api/demo/mail/claim，携带 Bearer Token 与 IdempotencyKey。
+        /// </summary>
+        private async Task DoClaimCustomMailApiAsync()
+        {
+            if (!EnsureLoggedIn()) return;
+            HttpResult<DemoClaimMailResp> res = await _client.PostAsync<DemoClaimMailReq, DemoClaimMailResp>(
+                "/api/demo/mail/claim",
+                new DemoClaimMailReq { MailId = "welcome_01" },
+                idempotencyKey: $"mail-{_account}-{_orderCounter++:D3}");
+
+            if (res.Success && res.Data != null)
+            {
+                _gold = res.Data.TotalGold;
+                _version = res.Data.Version;
+                _unreadMails = res.Data.RemainingMails;
+                PlayEmoteAnim(AnimDance, 3.0f);
+                AppendLog(T(
+                    $"[新增接口 /api/demo/mail/claim 成功] {res.Data.Message} 余额={_gold}G, 剩余未读邮件={_unreadMails} (v{_version})",
+                    $"[Custom API /api/demo/mail/claim OK] +{res.Data.RewardGold}G -> Gold={_gold}G, Mails={_unreadMails} (v{_version})"));
+                await RefreshLeaderboardAsync();
+            }
+            else
+            {
+                AppendLog(T($"[邮件领取返回] HTTP {res.StatusCode}: {res.ErrorMessage}", $"[Mail Claim] HTTP {res.StatusCode}: {res.ErrorMessage}"));
             }
 
             UpdateStatusText();
@@ -804,14 +885,14 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = true;
 
-            BindButtonLoc(CreateButton(btnCol, "", new Color(0.16f, 0.56f, 0.36f), () => _ = StartRunModeAsync(RunMode.Host)),
-                "1. 启动主机 Host (本机真实 HTTP 服务端 + 3D 商城客户端)", "1. Start Host (Real HTTP Server + 3D Shop Client)");
-            BindButtonLoc(CreateButton(btnCol, "", new Color(0.20f, 0.46f, 0.78f), () => _ = StartRunModeAsync(RunMode.Client)),
-                "2. 启动客户端 Client (多开窗口连入 Host，共享排行榜与数据库)", "2. Start Client (Connect to Running HTTP Server)");
+            BindButtonLoc(CreateButton(btnCol, "", new Color(0.16f, 0.56f, 0.36f), () => _ = StartRunModeAsync(RunMode.Client)),
+                "1. 连接纯 C# 控制台 HTTP 服务端 (推荐: 先运行 RunServer.bat)", "1. Connect Pure C# Console HTTP Server (127.0.0.1:18080)");
+            BindButtonLoc(CreateButton(btnCol, "", new Color(0.20f, 0.46f, 0.78f), () => _ = StartRunModeAsync(RunMode.Host)),
+                "2. 启动 Unity 内置主机 Host (免控制台，本窗口做 HTTP 服 + 客户端)", "2. Start Unity Host (Real HttpListener + 3D Shop Client)");
             BindButtonLoc(CreateButton(btnCol, "", new Color(0.48f, 0.30f, 0.68f), () => _ = StartRunModeAsync(RunMode.Server)),
-                "3. 启动独立 HTTP 服务端 Dedicated Server (纯接口监听)", "3. Start Dedicated HTTP Server (API Listen Only)");
+                "3. 启动 Unity 纯 HTTP 服务端 Dedicated Server", "3. Start Unity Dedicated HTTP Server");
             BindButtonLoc(CreateButton(btnCol, "", new Color(0.68f, 0.44f, 0.16f), () => _ = StartRunModeAsync(RunMode.InMemory)),
-                "4. 单机内存模式 InMemory (免端口直接体验全部 HTTP 与持久化能力)", "4. InMemory Preview (Zero-Port Local Demo)");
+                "4. 单机内存模式 InMemory (零端口体验全部接口与持久化)", "4. InMemory Preview (Zero-Port Local Demo)");
 
             Text hint = CreateText(card, "", 12, new Color(0.66f, 0.74f, 0.86f), TextAnchor.MiddleLeft, FontStyle.Normal);
             hint.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -885,6 +966,7 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
             _statusText.gameObject.AddComponent<LayoutElement>().preferredHeight = 76f;
 
             AddShopBtn(left, "登录 / 同步档案 (POST /login)", "Login / Sync Profile", new Color(0.16f, 0.56f, 0.36f), () => _ = DoLoginAsync());
+            AddShopBtn(left, "【新增接口范例】领取邮件 +300G (/mail/claim)", "[Custom API] Claim Mail +300G (/mail/claim)", new Color(0.16f, 0.60f, 0.54f), () => _ = DoClaimCustomMailApiAsync());
             AddShopBtn(left, "领取 +500G (DirtyFlusher 落盘)", "Claim +500G (DirtyFlusher)", new Color(0.46f, 0.30f, 0.72f), () => _ = DoClaimDailyDirtyFlushAsync());
             AddShopBtn(left, "购买工程师 3D 皮肤 (300G·幂等x2)", "Buy Worker 3D Skin (300G·Idemp x2)", new Color(0.20f, 0.46f, 0.78f), () => _ = DoBuyItemIdempotentAsync("worker_skin", 300, true));
             AddShopBtn(left, "购买挥手动作 (200G) + 播放", "Buy Wave Emote (200G) + Play", new Color(0.18f, 0.52f, 0.62f), () => _ = DoBuyItemIdempotentAsync("emote_wave", 200, false));
@@ -926,11 +1008,11 @@ namespace StellarNet.Lite.Samples.HttpWeakNetDemo
         {
             if (_statusText == null) return;
             _statusText.text = T(
-                $"模式: {_mode}  |  账号: {_account}\n" +
-                $"余额: {_gold} G  |  乐观锁: v{_version}\n" +
+                $"模式: {_mode}  |  账号: {_account}  |  胜场: {_wins}\n" +
+                $"余额: {_gold} G  |  乐观锁: v{_version}  |  未读邮件: {_unreadMails}\n" +
                 $"外观: {_equippedSkin}  |  已购: {(_ownWorker ? "工装 " : "")}{(_ownWave ? "挥手 " : "")}{(_ownDance ? "热舞" : "")}",
-                $"Mode: {_mode}  |  Account: {_account}\n" +
-                $"Gold: {_gold} G  |  CAS: v{_version}\n" +
+                $"Mode: {_mode}  |  Account: {_account}  |  Wins: {_wins}\n" +
+                $"Gold: {_gold} G  |  CAS: v{_version}  |  Mails: {_unreadMails}\n" +
                 $"Skin: {_equippedSkin}  |  Owned: {(_ownWorker ? "Worker " : "")}{(_ownWave ? "Wave " : "")}{(_ownDance ? "Dance" : "")}");
         }
 

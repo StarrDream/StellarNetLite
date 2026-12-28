@@ -37,11 +37,13 @@ Add in **Window -> Package Manager -> `+` -> Add package from git URL**:
 https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.stellarnet#v2
 ```
 
-Then open **`StellarNetLite -> Control Center 控制台 (2.0)`** inside Unity, or import any of the **Zero-TMP (Built-in Unity UI Text) Multi-Client Buildable Samples** (reusing 3D `HumanF` / `Worker` models & animations, with one-click **CN / EN** toggle and one-click Windows `.exe` builder under `StellarNetLite -> Build Multi-Client Samples`):
-- `SocialDemo` (`Client/Scenes/SocialDemoBoot.unity`): Unified `Host / Client / Server` launcher (`KCP / TCP`, CLI `--mode`) + full lobby/room/3D `HumanF` animation sync & replay flow.
-- `LockstepDemo` (`Scenes/LockstepDemo.unity`): Standalone buildable multi-client 3D humanoid Fix64 lockstep arena over real `KCP / TCP` (`Host / Client / Server / Solo`), automatic late-join catch-up, and `StateHash` desync detection.
-- `HttpWeakNetDemo` (`Scenes/HttpWeakNetDemo.unity`): Standalone buildable multi-client 3D avatar shop over real `HttpListener` + `UnityWebRequest` (`Host / Client / Server / InMemory`) with shared JSON-persisted leaderboard, 401 guard, idempotency, CAS lock, and `DirtyEntityFlusher`.
-- `StellarNet 2.0 All-in-One Showcase` (`Scenes/StellarNet2Showcase.unity`): Single-window 5-pillar interactive playground covering Multi-Play, HTTP + DB, 3D StateSync AOI/Quantizer, Lockstep, and Hotfix V1↔V2 + Config Hot-Reload.
+Then open **`StellarNetLite -> Control Center 控制台 (2.0)`** or **`StellarNetLite -> Launch Pure C# Console Server (.NET 8)`** inside Unity, or import any of the **4 Zero-TMP Closed-Loop Multi-Client Samples** (with one-click **CN / EN** toggle & one-click Windows `.exe` builder):
+- `SocialDemo` (`Client/Scenes/SocialDemoBoot.unity`): Full StateSync loop (`Host/Client/Server` -> Login -> Lobby -> 3D Social Room -> Settlement -> Replay).
+- `LockstepDemo` (`Scenes/LockstepDemo.unity`): Full Fix64 Lockstep loop (Connect Pure C# Console Server `:7780` / Host / Solo -> Room Ready -> 20s Coin Rush + Catch-Up + `StateHash` -> Settlement -> Deterministic Replay).
+- `HybridSyncDemo` (`Scenes/HybridSyncDemo.unity`): Full 3-in-1 Hybrid Sync loop (HTTP Login `:18080` -> StateSync 2.0 AOI/28B World Plaza `:7785` -> Portal into Fix64 Lockstep Dungeon -> HTTP Settlement to DB -> Return to Plaza).
+- `HttpWeakNetDemo` (`Scenes/HttpWeakNetDemo.unity`): Full HTTP Weak-Net loop (Connect Pure C# Console Server `:18080`, custom API tutorial `/api/demo/mail/claim`, 401 guard, idempotency, CAS lock, `DirtyEntityFlusher`, 3D skin swap & shared leaderboard).
+
+See [Docs/ServerAndDatabaseGuide.md](Docs/ServerAndDatabaseGuide.md) and `ServerTemplate~/ServerHost/Samples/` for full Pure C# Console Server, MySQL/MongoDB/InMemory DB connection samples, and custom HTTP endpoint walkthroughs.
 
 ## Running the .NET 8 Verification Suite
 

@@ -168,8 +168,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   humanModelPrefab: {fileID: 919132149155446097, guid: f45656b7900445fea19325c9a5c55086,
     type: 3}
-  workerModelPrefab: {fileID: 919132149155446097, guid: 6b50dac4fadd43669292e83ec4900b82,
-    type: 3}
   socialAnimatorController: {fileID: 9100000, guid: 0f63c231d1b645b3b513af92016f7a11,
     type: 2}
 --- !u!1660057539 &9223372036854775807
