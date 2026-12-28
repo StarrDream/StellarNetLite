@@ -38,20 +38,20 @@ namespace StellarNet.Lite.Editor.ControlCenter
             public string DefaultArgsJson;
         }
 
-        private static readonly Color BgTopbar = new Color(0.114f, 0.114f, 0.129f);
-        private static readonly Color BgCard = new Color(0.125f, 0.125f, 0.141f);
-        private static readonly Color BgCardInset = new Color(0.102f, 0.102f, 0.114f);
-        private static readonly Color BgPill = new Color(0.169f, 0.169f, 0.188f);
-        private static readonly Color BorderSubtle = new Color(0.180f, 0.180f, 0.204f);
+        private static readonly Color BgTopbar = new Color(0.135f, 0.135f, 0.145f);
+        private static readonly Color BgCard = new Color(0.149f, 0.149f, 0.161f);
+        private static readonly Color BgCardInset = new Color(0.110f, 0.110f, 0.118f);
+        private static readonly Color BgPill = new Color(0.204f, 0.204f, 0.220f);
+        private static readonly Color BorderSubtle = new Color(0.227f, 0.227f, 0.247f);
         private static readonly Color AccentBlue = new Color(0.145f, 0.388f, 0.922f);
-        private static readonly Color AccentGreen = new Color(0.169f, 0.169f, 0.188f);
-        private static readonly Color AccentAmber = new Color(0.169f, 0.169f, 0.188f);
-        private static readonly Color AccentPurple = new Color(0.169f, 0.169f, 0.188f);
-        private static readonly Color AccentRed = new Color(0.28f, 0.14f, 0.15f);
+        private static readonly Color AccentGreen = new Color(0.204f, 0.204f, 0.220f);
+        private static readonly Color AccentAmber = new Color(0.204f, 0.204f, 0.220f);
+        private static readonly Color AccentPurple = new Color(0.204f, 0.204f, 0.220f);
+        private static readonly Color AccentRed = new Color(0.32f, 0.15f, 0.16f);
         private static readonly Color StatusOkDot = new Color(0.133f, 0.773f, 0.369f);
-        private static readonly Color StatusErrDot = new Color(0.863f, 0.149f, 0.149f);
-        private static readonly Color TextPrimary = new Color(0.957f, 0.957f, 0.965f);
-        private static readonly Color TextMuted = new Color(0.631f, 0.631f, 0.667f);
+        private static readonly Color StatusErrDot = new Color(0.880f, 0.240f, 0.240f);
+        private static readonly Color TextPrimary = new Color(0.960f, 0.960f, 0.970f);
+        private static readonly Color TextMuted = new Color(0.800f, 0.800f, 0.830f);
 
         private static readonly ToolCatalogEntry[] Catalog =
         {
@@ -120,12 +120,10 @@ namespace StellarNet.Lite.Editor.ControlCenter
             container.Clear();
             _root = new VisualElement();
             _root.style.flexDirection = FlexDirection.Column;
-            _root.style.flexGrow = 1f;
 
             _topbarHost = new VisualElement();
             _subTabBarHost = new VisualElement();
             _bodyHost = new VisualElement();
-            _bodyHost.style.flexGrow = 1f;
             _footerHost = new VisualElement();
 
             _root.Add(_topbarHost);
@@ -192,7 +190,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 manualMode ? new Color(1.0f, 0.80f, 0.42f) : new Color(0.68f, 0.88f, 1.0f)));
 
             var urlPill = new Label(StellarNetMcpSettings.EndpointUrl);
-            urlPill.style.fontSize = 11.5f;
+            urlPill.style.fontSize = 12f;
             urlPill.style.color = new Color(0.78f, 0.88f, 1.00f);
             urlPill.style.backgroundColor = BgPill;
             urlPill.style.paddingTop = 4f;
@@ -478,7 +476,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
             var header = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, flexWrap = Wrap.Wrap } };
             var nameLbl = new Label(entry.Name);
-            nameLbl.style.fontSize = 12.5f;
+            nameLbl.style.fontSize = 13f;
             nameLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
             nameLbl.style.color = TextPrimary;
             nameLbl.style.marginRight = 8f;
@@ -497,7 +495,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             info.Add(header);
 
             var desc = new Label(T(entry.DescZh, entry.DescEn));
-            desc.style.fontSize = 11.5f;
+            desc.style.fontSize = 12f;
             desc.style.color = TextMuted;
             desc.style.whiteSpace = WhiteSpace.Normal;
             desc.style.marginTop = 3f;
@@ -601,7 +599,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 left.Add(titleRow);
 
                 var subLbl = new Label(T(c.hintZh, c.hintEn));
-                subLbl.style.fontSize = 11f;
+                subLbl.style.fontSize = 12f;
                 subLbl.style.color = TextMuted;
                 subLbl.style.marginTop = 2f;
                 left.Add(subLbl);
@@ -805,13 +803,13 @@ namespace StellarNet.Lite.Editor.ControlCenter
             btn.style.borderTopLeftRadius = btn.style.borderTopRightRadius = btn.style.borderBottomLeftRadius = btn.style.borderBottomRightRadius = 8f;
 
             var tLbl = new Label(title);
-            tLbl.style.fontSize = 12.5f;
+            tLbl.style.fontSize = 13f;
             tLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
             tLbl.style.color = active ? Color.white : TextPrimary;
             btn.Add(tLbl);
 
             var sLbl = new Label(sub);
-            sLbl.style.fontSize = 10.5f;
+            sLbl.style.fontSize = 12f;
             sLbl.style.color = TextMuted;
             sLbl.style.whiteSpace = WhiteSpace.Normal;
             sLbl.style.marginTop = 3f;
@@ -1023,13 +1021,13 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private static Button CreateSmallButton(string text, Color bg, Action onClick)
         {
             var btn = new Button(onClick) { text = text };
-            btn.style.height = 26f;
+            btn.style.height = 28f;
             btn.style.paddingLeft = 10f;
             btn.style.paddingRight = 10f;
             btn.style.marginRight = 6f;
             btn.style.backgroundColor = bg;
             btn.style.color = Color.white;
-            btn.style.fontSize = 11.5f;
+            btn.style.fontSize = 12f;
             btn.style.unityFontStyleAndWeight = FontStyle.Bold;
             btn.style.borderTopWidth = btn.style.borderBottomWidth = btn.style.borderLeftWidth = btn.style.borderRightWidth = 1f;
             btn.style.borderTopColor = btn.style.borderBottomColor = btn.style.borderLeftColor = btn.style.borderRightColor = new Color(0.245f, 0.245f, 0.275f);
@@ -1040,7 +1038,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private static Label CreatePill(string text, Color bg, Color fg)
         {
             var l = new Label(text);
-            l.style.fontSize = 10.5f;
+            l.style.fontSize = 12f;
             l.style.unityFontStyleAndWeight = FontStyle.Bold;
             l.style.color = fg;
             l.style.backgroundColor = bg;

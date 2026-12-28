@@ -6,43 +6,32 @@ using Newtonsoft.Json;
 namespace StellarNet.Lite.Shared.Infrastructure
 {
     /// <summary>
-    /// 服务端架构预设（作为配置中心与导出裁剪的单一事实来源）。
-    /// </summary>
-    public enum ServerArchitecturePreset
-    {
-        LockstepOnly = 0,
-        StateSyncOnly = 1,
-        HttpWeakNetOnly = 2,
-        FullStack = 3,
-        Custom = 4
-    }
-
-    /// <summary>
-    /// 服务端完整运行与裁剪配置文件（Assets/StreamingAssets/NetConfig/server_profile.json）。
-    /// Unity 配置中心负责编辑，导出器按此文件做物理源码裁剪，.NET 8 服务端启动时直接读取。
+    /// StellarNet Lite 2.0 插件化服务端配置（Assets/StreamingAssets/NetConfig/server_profile.json）。
+    /// 核心底座（Core 传输 + 宿主 + ALC 热更）常驻，其余能力均为独立可插拔插件：
+    /// 勾选什么插件，配置页就只显示什么插件，导出时也只打包和编译对应插件，未勾选插件零残留。
     /// </summary>
     [Serializable]
     public sealed class ServerProfileConfig
     {
         public const string ConfigFileName = "server_profile.json";
 
-        // 1. 架构模式与传输层
-        public ServerArchitecturePreset Preset = ServerArchitecturePreset.FullStack;
+        // 基础传输协议（Core 底座）
         public string Transport = "kcp"; // kcp | tcp
-
-        // 2. 物理裁剪与启用的服务端模块
         public bool EnableCoreHotfix = true;
+
+        // 可插拔业务插件（按项目需要勾选，或通过编辑器自动扫描业务源码识别）
         public bool EnableLockstep = true;
-        public bool EnableStateSync = true;
+        public bool EnableStateSync = false;
         public bool EnableHttpWeakNet = true;
-        public bool EnableDefaultGameFlow = true;
-        public bool EnableRoomFlow = true;
+        public bool EnableRoomLobby = false;      // DefaultGameFlow + RoomFlow + NetworkMonitoring
         public bool EnableObjectSync = false;
         public bool EnableReplay = false;
-        public bool EnableNetworkMonitoring = true;
+        public bool EnablePersistence = true;     // 数据库仓储 + Write-Behind + CAS
+
+        // 仅用于官方 Demo 体验，正式项目默认关闭
         public bool IncludeDemoServers = false;
 
-        // 3. 端口与同步参数
+        // 各插件专属参数（仅在对应插件启用时在 UI 与服务端生效）
         public ushort LockstepPort = 7780;
         public int LockstepTickRate = 20;
         public int LockstepSnapshotIntervalFrames = 200;
@@ -54,7 +43,7 @@ namespace StellarNet.Lite.Shared.Infrastructure
         public ushort HttpPort = 18080;
         public string HttpBindHost = "127.0.0.1";
 
-        // 4. 安全与运维配置
+        // 安全与运维参数
         public ushort AdminPort = 18090;
         public string AdminBindHost = "127.0.0.1";
         public bool EnablePrometheusMetrics = true;
@@ -63,59 +52,17 @@ namespace StellarNet.Lite.Shared.Infrastructure
         public int LogRetentionDays = 14;
         public string HotfixDirectory = "Hotfix";
 
-        public void ApplyPreset(ServerArchitecturePreset preset)
+        public List<string> GetEnabledPluginNames()
         {
-            Preset = preset;
-            switch (preset)
-            {
-                case ServerArchitecturePreset.LockstepOnly:
-                    EnableCoreHotfix = true;
-                    EnableLockstep = true;
-                    EnableStateSync = false;
-                    EnableHttpWeakNet = false;
-                    EnableDefaultGameFlow = true;
-                    EnableRoomFlow = true;
-                    EnableObjectSync = false;
-                    EnableReplay = true;
-                    EnableNetworkMonitoring = true;
-                    break;
-
-                case ServerArchitecturePreset.StateSyncOnly:
-                    EnableCoreHotfix = true;
-                    EnableLockstep = false;
-                    EnableStateSync = true;
-                    EnableHttpWeakNet = false;
-                    EnableDefaultGameFlow = true;
-                    EnableRoomFlow = true;
-                    EnableObjectSync = true;
-                    EnableReplay = false;
-                    EnableNetworkMonitoring = true;
-                    break;
-
-                case ServerArchitecturePreset.HttpWeakNetOnly:
-                    EnableCoreHotfix = false;
-                    EnableLockstep = false;
-                    EnableStateSync = false;
-                    EnableHttpWeakNet = true;
-                    EnableDefaultGameFlow = false;
-                    EnableRoomFlow = false;
-                    EnableObjectSync = false;
-                    EnableReplay = false;
-                    EnableNetworkMonitoring = false;
-                    break;
-
-                case ServerArchitecturePreset.FullStack:
-                    EnableCoreHotfix = true;
-                    EnableLockstep = true;
-                    EnableStateSync = true;
-                    EnableHttpWeakNet = true;
-                    EnableDefaultGameFlow = true;
-                    EnableRoomFlow = true;
-                    EnableObjectSync = true;
-                    EnableReplay = true;
-                    EnableNetworkMonitoring = true;
-                    break;
-            }
+            var list = new List<string>(8) { "Core" };
+            if (EnableLockstep) list.Add("Lockstep");
+            if (EnableStateSync) list.Add("StateSync");
+            if (EnableHttpWeakNet) list.Add("HttpWeakNet");
+            if (EnableRoomLobby) list.Add("RoomLobby");
+            if (EnableObjectSync) list.Add("ObjectSync");
+            if (EnableReplay) list.Add("Replay");
+            if (EnablePersistence) list.Add("Persistence");
+            return list;
         }
 
         public string BuildServicesArgument()
@@ -132,13 +79,7 @@ namespace StellarNet.Lite.Shared.Infrastructure
 
         public string BuildSummaryLine()
         {
-            var mods = new List<string>();
-            if (EnableCoreHotfix) mods.Add("Core+Hotfix");
-            if (EnableLockstep) mods.Add($"Lockstep(:{LockstepPort})");
-            if (EnableStateSync) mods.Add($"StateSync(:{StateSyncPort})");
-            if (EnableHttpWeakNet) mods.Add($"HTTP(:{HttpPort})");
-            string modText = mods.Count > 0 ? string.Join(" · ", mods) : "None";
-            return $"{Preset} | {Transport.ToUpperInvariant()} | {modText}";
+            return $"{Transport.ToUpperInvariant()}  |  已启用插件: {string.Join(" + ", GetEnabledPluginNames())}";
         }
 
         public static ServerProfileConfig LoadFromDirectory(string configDir)

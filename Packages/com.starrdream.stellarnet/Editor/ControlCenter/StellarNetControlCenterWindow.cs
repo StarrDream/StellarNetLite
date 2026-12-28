@@ -22,13 +22,7 @@ using UnityEditor.UIElements;
 namespace StellarNet.Lite.Editor.ControlCenter
 {
     /// <summary>
-    /// StellarNet Lite 2.0 统一编辑器控制中心（现代克制暗色单色设计，Unity 2022.3 LTS ~ Unity 6+ 全兼容）。
-    /// 信息架构（5 个职责完全不重叠的核心页）：
-    /// 1. 概览 (Overview)        — 版本检查与更新、架构摘要、工程健康、快速入口
-    /// 2. 配置中心 (Config)      — 单一配置源：同步架构裁剪 / 网络与端口 / 数据库 / 安全与运维
-    /// 3. 服务端与热更 (Server)  — 只读消费配置中心：按需物理裁剪导出构建 + 热更 DLL 编译与控制台命令小工具
-    /// 4. 联调与脚手架 (Dev)     — 同进程多端联调 (Multi-Play) + 协议/模块/房间/HTTP/DB 脚手架
-    /// 5. MCP &amp; Skills           — AI 自治通道、工具目录试跑、客户端配置、权限与审计
+    /// StellarNet Lite 2.0 控制中心（现代中性暗色 · 整数清晰字号 · 插件化按需启用 · Unity 2022.3 LTS ~ Unity 6+）。
     /// </summary>
     public sealed class StellarNetControlCenterWindow : EditorWindow
     {
@@ -41,25 +35,25 @@ namespace StellarNet.Lite.Editor.ControlCenter
             AiMcp = 4
         }
 
-        // ==================== 现代克制中性暗色设计 Token（无 AI 彩虹糖果色） ====================
-        internal static readonly Color BgCanvas = new Color(0.094f, 0.094f, 0.106f);      // #18181B
-        internal static readonly Color BgSidebar = new Color(0.078f, 0.078f, 0.086f);     // #141416
-        internal static readonly Color BgSurface = new Color(0.125f, 0.125f, 0.141f);     // #202024
-        internal static readonly Color BgInset = new Color(0.102f, 0.102f, 0.114f);       // #1A1A1D
-        internal static readonly Color BgButtonSec = new Color(0.169f, 0.169f, 0.188f);   // #2B2B30
-        internal static readonly Color BorderHairline = new Color(0.180f, 0.180f, 0.204f);// #2E2E34
-        internal static readonly Color BorderStrong = new Color(0.245f, 0.245f, 0.275f);  // #3E3E46
-        internal static readonly Color BrandPrimary = new Color(0.145f, 0.388f, 0.922f);  // #2563EB 唯一主强调色
-        internal static readonly Color SemanticOk = new Color(0.133f, 0.773f, 0.369f);    // #22C55E
-        internal static readonly Color SemanticWarn = new Color(0.851f, 0.467f, 0.024f);  // #D97706
-        internal static readonly Color SemanticErr = new Color(0.863f, 0.149f, 0.149f);   // #DC2626
-        internal static readonly Color TextPrimary = new Color(0.957f, 0.957f, 0.965f);   // #F4F4F6
-        internal static readonly Color TextSecondary = new Color(0.631f, 0.631f, 0.667f); // #A1A1AA
-        internal static readonly Color TextMuted = new Color(0.443f, 0.443f, 0.478f);     // #71717A
+        // 高对比度中性暗色 Token（严格整数像素字号 >= 12px，杜绝模糊与低对比度）
+        internal static readonly Color BgCanvas = new Color(0.118f, 0.118f, 0.125f);       // #1E1E20 (贴合 Unity 原生暗色)
+        internal static readonly Color BgSidebar = new Color(0.098f, 0.098f, 0.106f);      // #19191B
+        internal static readonly Color BgSurface = new Color(0.149f, 0.149f, 0.161f);      // #262629
+        internal static readonly Color BgInset = new Color(0.110f, 0.110f, 0.118f);        // #1C1C1E
+        internal static readonly Color BgButtonSec = new Color(0.204f, 0.204f, 0.220f);    // #343438
+        internal static readonly Color BorderHairline = new Color(0.227f, 0.227f, 0.247f); // #3A3A3F
+        internal static readonly Color BorderStrong = new Color(0.290f, 0.290f, 0.314f);   // #4A4A50
+        internal static readonly Color BrandPrimary = new Color(0.145f, 0.388f, 0.922f);   // #2563EB
+        internal static readonly Color SemanticOk = new Color(0.133f, 0.773f, 0.369f);     // #22C55E
+        internal static readonly Color SemanticWarn = new Color(0.920f, 0.580f, 0.120f);   // #EB941F
+        internal static readonly Color SemanticErr = new Color(0.880f, 0.240f, 0.240f);    // #E03D3D
+        internal static readonly Color TextPrimary = new Color(0.960f, 0.960f, 0.970f);    // #F5F5F7
+        internal static readonly Color TextSecondary = new Color(0.820f, 0.820f, 0.845f);  // #D1D1D7
+        internal static readonly Color TextMuted = new Color(0.660f, 0.660f, 0.700f);      // #A8A8B3
 
         [SerializeField] private TabId _activeTab = TabId.Overview;
-        [SerializeField] private int _configSubTab;   // 0: 架构裁剪, 1: 网络与端口, 2: 数据库, 3: 安全与运维
-        [SerializeField] private int _devSubTab;      // 0: Multi-Play, 1: 代码脚手架
+        [SerializeField] private int _configSubTab; // 0: 插件启用, 1: 网络与端口, 2: 数据库(仅启用时可见), 3: 安全与运维
+        [SerializeField] private int _devSubTab;    // 0: Multi-Play, 1: 脚手架
 
         private readonly Dictionary<TabId, Button> _navButtons = new Dictionary<TabId, Button>();
         private StellarNetMcpPageView _mcpPageView;
@@ -73,19 +67,16 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private Label _updateBannerLabel;
         private Button _updateNowBtn;
 
-        // 配置中心草稿态（跨子页切换不丢失未保存编辑）
         private NetConfig _draftNetConfig;
         private ServerProfileConfig _draftProfile;
         private DatabaseConfig _draftDbConfig;
-
-        // 热更小工具最近编译产物状态
         private HotfixBuildResult _lastHotfixBuild;
 
         [MenuItem("StellarNetLite/Control Center", false, 0)]
         public static void Open()
         {
             var win = GetWindow<StellarNetControlCenterWindow>("StellarNet Lite");
-            win.minSize = new Vector2(960f, 620f);
+            win.minSize = new Vector2(940f, 600f);
             win.Show();
         }
 
@@ -103,29 +94,33 @@ namespace StellarNet.Lite.Editor.ControlCenter
             VisualElement root = rootVisualElement;
             root.Clear();
             root.style.flexDirection = FlexDirection.Row;
+            root.style.flexGrow = 1f;
+            root.style.height = Length.Percent(100);
+            root.style.overflow = Overflow.Hidden;
             root.style.backgroundColor = BgCanvas;
             root.style.color = TextPrimary;
 
-            // ==================== 左侧极简导航栏 ====================
+            // ==================== 左侧导航栏 ====================
             var sidebar = new VisualElement();
-            sidebar.style.width = 204f;
+            sidebar.style.width = 196f;
+            sidebar.style.flexShrink = 0f;
             sidebar.style.backgroundColor = BgSidebar;
             sidebar.style.borderRightWidth = 1f;
             sidebar.style.borderRightColor = BorderHairline;
-            sidebar.style.paddingTop = 18f;
+            sidebar.style.paddingTop = 16f;
             sidebar.style.paddingBottom = 14f;
             sidebar.style.paddingLeft = 12f;
             sidebar.style.paddingRight = 12f;
 
-            var brandRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, justifyContent = Justify.SpaceBetween, marginBottom = 4f } };
+            var brandRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, justifyContent = Justify.SpaceBetween, marginBottom = 6f } };
             var brand = new Label("StellarNet Lite");
-            brand.style.fontSize = 14.5f;
+            brand.style.fontSize = 14f;
             brand.style.unityFontStyleAndWeight = FontStyle.Bold;
             brand.style.color = TextPrimary;
             brandRow.Add(brand);
 
             var verPill = new Label("v" + StellarNetVersionUpdater.GetInstalledVersion());
-            verPill.style.fontSize = 10.5f;
+            verPill.style.fontSize = 12f;
             verPill.style.color = TextSecondary;
             verPill.style.backgroundColor = BgButtonSec;
             verPill.style.paddingTop = 2f;
@@ -136,7 +131,6 @@ namespace StellarNet.Lite.Editor.ControlCenter
             brandRow.Add(verPill);
             sidebar.Add(brandRow);
 
-            // MCP 状态极简一行指示器
             var mcpRow = new VisualElement
             {
                 style =
@@ -144,9 +138,9 @@ namespace StellarNet.Lite.Editor.ControlCenter
                     flexDirection = FlexDirection.Row,
                     alignItems = Align.Center,
                     marginTop = 4f,
-                    marginBottom = 18f,
-                    paddingTop = 5f,
-                    paddingBottom = 5f,
+                    marginBottom = 16f,
+                    paddingTop = 6f,
+                    paddingBottom = 6f,
                     paddingLeft = 8f,
                     paddingRight = 8f,
                     backgroundColor = BgInset
@@ -154,10 +148,10 @@ namespace StellarNet.Lite.Editor.ControlCenter
             };
             SetRadius(mcpRow, 5f);
             SetBorder(mcpRow, 1f, BorderHairline);
-            _sidebarMcpDot = new VisualElement { style = { width = 7f, height = 7f, marginRight = 7f, backgroundColor = SemanticOk } };
+            _sidebarMcpDot = new VisualElement { style = { width = 8f, height = 8f, marginRight = 8f, backgroundColor = SemanticOk } };
             SetRadius(_sidebarMcpDot, 4f);
             _sidebarMcpLabel = new Label($"MCP :{StellarNetMcpSettings.EffectivePort}");
-            _sidebarMcpLabel.style.fontSize = 11f;
+            _sidebarMcpLabel.style.fontSize = 12f;
             _sidebarMcpLabel.style.color = TextSecondary;
             mcpRow.Add(_sidebarMcpDot);
             mcpRow.Add(_sidebarMcpLabel);
@@ -165,7 +159,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
             _navButtons.Clear();
             AddNavItem(sidebar, TabId.Overview, "概览");
-            AddNavItem(sidebar, TabId.Config, "配置中心");
+            AddNavItem(sidebar, TabId.Config, "配置与插件");
             AddNavItem(sidebar, TabId.ServerAndHotfix, "服务端与热更");
             AddNavItem(sidebar, TabId.DevAndScaffold, "联调与脚手架");
             AddNavItem(sidebar, TabId.AiMcp, "MCP & Skills");
@@ -173,19 +167,29 @@ namespace StellarNet.Lite.Editor.ControlCenter
             var spacer = new VisualElement { style = { flexGrow = 1f } };
             sidebar.Add(spacer);
 
-            var footNote = new Label("Unity 2022.3 LTS ~ 6+\n.NET 8 Headless + ALC");
-            footNote.style.fontSize = 10f;
+            var footNote = new Label("Unity 2022.3 ~ 6+\n.NET 8 Modular Server");
+            footNote.style.fontSize = 12f;
             footNote.style.color = TextMuted;
             footNote.style.paddingLeft = 4f;
             sidebar.Add(footNote);
             root.Add(sidebar);
 
-            // ==================== 右侧主工作区 ====================
-            var rightPane = new VisualElement { style = { flexGrow = 1f, flexDirection = FlexDirection.Column } };
+            // ==================== 右侧主工作区（严格约束 minHeight=0 确保鼠标滚轮顺畅滚动） ====================
+            var rightPane = new VisualElement
+            {
+                style =
+                {
+                    flexGrow = 1f,
+                    flexShrink = 1f,
+                    minHeight = 0f,
+                    overflow = Overflow.Hidden,
+                    flexDirection = FlexDirection.Column
+                }
+            };
 
-            // 顶部极简工具条
             var topStrip = new VisualElement();
-            topStrip.style.height = 42f;
+            topStrip.style.height = 44f;
+            topStrip.style.flexShrink = 0f;
             topStrip.style.backgroundColor = BgSidebar;
             topStrip.style.borderBottomWidth = 1f;
             topStrip.style.borderBottomColor = BorderHairline;
@@ -195,13 +199,13 @@ namespace StellarNet.Lite.Editor.ControlCenter
             topStrip.style.paddingRight = 16f;
 
             _statusBannerLabel = new Label("就绪");
-            _statusBannerLabel.style.fontSize = 11.5f;
+            _statusBannerLabel.style.fontSize = 12f;
             _statusBannerLabel.style.color = TextSecondary;
             _statusBannerLabel.style.flexGrow = 1f;
             _statusBannerLabel.style.overflow = Overflow.Hidden;
             topStrip.Add(_statusBannerLabel);
 
-            _checkUpdateBtn = CreateSecondaryButton("检查更新", TriggerManualVersionCheck, 26f);
+            _checkUpdateBtn = CreateSecondaryButton("检查更新", TriggerManualVersionCheck, 28f);
             topStrip.Add(_checkUpdateBtn);
 
             var codegenBtn = CreateSecondaryButton("刷新注册表", () =>
@@ -209,21 +213,26 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 LiteProtocolScanner.ForceRun();
                 NetPrefabScanner.ManualRun();
                 SetBanner("静态协议、模块与房间组件注册表已更新", true);
-            }, 26f);
+            }, 28f);
             codegenBtn.style.marginRight = 0f;
             topStrip.Add(codegenBtn);
             rightPane.Add(topStrip);
 
-            // 全局版本更新提示条（发现新版本时展开）
             _updateBanner = BuildGlobalUpdateBanner();
+            _updateBanner.style.flexShrink = 0f;
             rightPane.Add(_updateBanner);
 
             _contentHost = new ScrollView(ScrollViewMode.Vertical);
             _contentHost.style.flexGrow = 1f;
-            _contentHost.style.paddingTop = 20f;
-            _contentHost.style.paddingBottom = 24f;
-            _contentHost.style.paddingLeft = 24f;
-            _contentHost.style.paddingRight = 24f;
+            _contentHost.style.flexShrink = 1f;
+            _contentHost.style.minHeight = 0f;
+            _contentHost.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            _contentHost.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _contentHost.mouseWheelScrollSize = 48f;
+            _contentHost.contentContainer.style.paddingTop = 20f;
+            _contentHost.contentContainer.style.paddingBottom = 28f;
+            _contentHost.contentContainer.style.paddingLeft = 24f;
+            _contentHost.contentContainer.style.paddingRight = 24f;
             rightPane.Add(_contentHost);
 
             root.Add(rightPane);
@@ -269,7 +278,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             {
                 EditorMultiPlaySession s = StellarNetMcpServer.MultiPlaySession;
                 _mpLiveMetricsLabel.text = s.IsRunning && s.NetworkProfile != null
-                    ? $"运行中  ·  客户端 {s.Clients.Count}  ·  延迟 {s.NetworkProfile.OneWayLatencyMs}ms  ·  抖动 ±{s.NetworkProfile.JitterMs}ms  ·  丢包 {s.NetworkProfile.PacketLossRate * 100f:F1}%"
+                    ? $"运行中  |  客户端 {s.Clients.Count}  |  延迟 {s.NetworkProfile.OneWayLatencyMs}ms  |  抖动 ±{s.NetworkProfile.JitterMs}ms  |  丢包 {s.NetworkProfile.PacketLossRate * 100f:F1}%"
                     : "未运行";
             }
         }
@@ -277,16 +286,16 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private void AddNavItem(VisualElement sidebar, TabId id, string title)
         {
             var btn = new Button(() => SwitchTab(id)) { text = title };
-            btn.style.height = 32f;
-            btn.style.marginBottom = 3f;
+            btn.style.height = 34f;
+            btn.style.marginBottom = 4f;
             btn.style.paddingLeft = 10f;
             btn.style.paddingRight = 10f;
             btn.style.unityTextAlign = TextAnchor.MiddleLeft;
-            btn.style.fontSize = 12.5f;
+            btn.style.fontSize = 13f;
             btn.style.backgroundColor = Color.clear;
             btn.style.color = TextSecondary;
             SetBorder(btn, 0f, Color.clear);
-            SetRadius(btn, 6f);
+            SetRadius(btn, 5f);
             sidebar.Add(btn);
             _navButtons[id] = btn;
         }
@@ -303,6 +312,8 @@ namespace StellarNet.Lite.Editor.ControlCenter
             }
 
             _contentHost.Clear();
+            _contentHost.scrollOffset = Vector2.zero;
+
             switch (tab)
             {
                 case TabId.Overview: BuildOverviewTab(); break;
@@ -322,11 +333,11 @@ namespace StellarNet.Lite.Editor.ControlCenter
             bar.style.flexDirection = FlexDirection.Row;
             bar.style.alignItems = Align.Center;
             bar.style.flexWrap = Wrap.Wrap;
-            bar.style.backgroundColor = new Color(0.11f, 0.16f, 0.24f);
+            bar.style.backgroundColor = new Color(0.12f, 0.18f, 0.28f);
             bar.style.borderBottomWidth = 1f;
-            bar.style.borderBottomColor = new Color(0.19f, 0.34f, 0.56f);
-            bar.style.paddingTop = 7f;
-            bar.style.paddingBottom = 7f;
+            bar.style.borderBottomColor = new Color(0.22f, 0.38f, 0.62f);
+            bar.style.paddingTop = 8f;
+            bar.style.paddingBottom = 8f;
             bar.style.paddingLeft = 20f;
             bar.style.paddingRight = 16f;
 
@@ -340,22 +351,21 @@ namespace StellarNet.Lite.Editor.ControlCenter
             {
                 string tag = StellarNetVersionUpdater.LatestRemote?.TagName ?? StellarNetVersionUpdater.DefaultBranch;
                 ExecuteGitHubUpdate(tag);
-            }, 24f);
+            }, 26f);
             bar.Add(_updateNowBtn);
 
             bar.Add(CreateSecondaryButton("查看版本", () =>
             {
                 Application.OpenURL(StellarNetVersionUpdater.LatestRemote?.ReleaseUrl ?? "https://github.com/StarrDream/StellarNetLite/tree/v2");
-            }, 24f));
+            }, 26f));
 
             var closeBtn = CreateSecondaryButton("忽略", () =>
             {
                 StellarNetVersionUpdater.DismissLatest();
                 RefreshUpdateBanner();
-            }, 24f);
+            }, 26f);
             closeBtn.style.marginRight = 0f;
             bar.Add(closeBtn);
-
             return bar;
         }
 
@@ -429,37 +439,30 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private void BuildOverviewTab()
         {
-            AddPageHeader("概览", "工程状态、生效服务端配置与快捷入口");
+            AddPageHeader("概览", "工程健康状态、当前已启用插件与快捷入口");
 
             var diag = StellarNetCodeScaffolder.DiagnoseProject();
             bool healthy = (bool)diag["healthy"];
             var prof = ServerExporter.LoadProjectServerProfile();
-            var db = ServerExporter.LoadProjectDatabaseConfig();
             var remote = StellarNetVersionUpdater.LatestRemote;
+            var plugins = prof.GetEnabledPluginNames();
 
-            // 3 张克制单色摘要卡
             var kpiRow = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap, marginBottom = 14f } };
             kpiRow.Add(CreateMetricTile("当前版本", "v" + StellarNetVersionUpdater.GetInstalledVersion(),
                 remote != null ? $"GitHub 最新 v{remote.Version}" : "点击右上角检查更新",
                 StellarNetVersionUpdater.HasAvailableUpdate ? BrandPrimary : SemanticOk));
-            kpiRow.Add(CreateMetricTile("服务端配置", prof.Preset.ToString(),
-                $"{prof.Transport.ToUpperInvariant()} · DB: {db.Provider}",
+            kpiRow.Add(CreateMetricTile("已启用插件", $"{plugins.Count} 个",
+                string.Join(" · ", plugins),
                 TextSecondary));
             kpiRow.Add(CreateMetricTile("工程健康度", healthy ? "正常" : "需处理",
-                healthy ? $"{((List<string>)diag["passedChecks"]).Count} 项检查全部通过" : $"{((List<string>)diag["issues"]).Count} 项待修复",
+                healthy ? $"{((List<string>)diag["passedChecks"]).Count} 项检查通过" : $"{((List<string>)diag["issues"]).Count} 项待修复",
                 healthy ? SemanticOk : SemanticWarn));
             _contentHost.Add(kpiRow);
 
-            // 诊断详情（紧凑行列表）
             var diagCard = CreateSectionCard("工程检查");
-            foreach (string ok in (List<string>)diag["passedChecks"])
-            {
-                AddStatusLine(diagCard, true, ok);
-            }
-            foreach (string issue in (List<string>)diag["issues"])
-            {
-                AddStatusLine(diagCard, false, issue);
-            }
+            foreach (string ok in (List<string>)diag["passedChecks"]) AddStatusLine(diagCard, true, ok);
+            foreach (string issue in (List<string>)diag["issues"]) AddStatusLine(diagCard, false, issue);
+
             var diagAct = CreateRow(10f);
             diagAct.Add(CreateSecondaryButton("重新生成静态注册表", () =>
             {
@@ -473,14 +476,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 var r = StellarNetCodeScaffolder.SetupCurrentSceneLauncher(prof.Transport);
                 SetBanner(r.Message, r.Success);
             }));
-            diagAct.Add(CreateSecondaryButton("前往配置中心", () => SwitchTab(TabId.Config)));
+            diagAct.Add(CreateSecondaryButton("管理项目插件与配置", () => SwitchTab(TabId.Config)));
             diagCard.Add(diagAct);
             _contentHost.Add(diagCard);
 
-            // 版本更新设置
-            var verCard = CreateSectionCard("版本与 GitHub 同步");
+            var verCard = CreateSectionCard("版本更新");
             var autoChk = new Toggle("打开窗口时自动后台检查 GitHub 更新") { value = StellarNetVersionUpdater.AutoCheckEnabled };
-            autoChk.style.marginBottom = 8f;
+            autoChk.style.fontSize = 12f;
+            autoChk.style.marginBottom = 10f;
             autoChk.RegisterValueChangedCallback(e => StellarNetVersionUpdater.AutoCheckEnabled = e.newValue);
             verCard.Add(autoChk);
 
@@ -493,8 +496,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             verCard.Add(verRow);
             _contentHost.Add(verCard);
 
-            // 官方示例快速打开
-            var sampleCard = CreateSectionCard("官方示例工程");
+            var sampleCard = CreateSectionCard("官方参考示例");
             var sRow = CreateRow();
             sRow.Add(CreateSecondaryButton("打开 StateSyncDemo", () => OpenSampleScene("StateSyncDemo")));
             sRow.Add(CreateSecondaryButton("打开 LockstepDemo", () => OpenSampleScene("LockstepDemo")));
@@ -526,26 +528,40 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         #endregion
 
-        #region ==================== Page 2: 配置中心（单一事实来源） ====================
+        #region ==================== Page 2: 配置与插件（纯插件勾选 + 自动检测 + 动态隐藏未启用插件） ====================
 
         private void BuildConfigTab()
         {
-            AddPageHeader("配置中心", "统一管理服务端架构裁剪、网络参数、数据库与运维策略；导出与构建将严格读取此处配置");
+            AddPageHeader("配置与插件", "插件化按需启用：未勾选的插件不会出现在配置项、导出源码和编译产物中");
 
-            BuildSubTabStrip(
-                new[] { "同步架构与模块裁剪", "网络与端口参数", "数据库配置", "安全与运维" },
-                _configSubTab,
-                idx => { _configSubTab = idx; SwitchTab(TabId.Config); });
+            // 动态构建子标签：未启用 Persistence 插件时，「数据库配置」子标签直接不出现！
+            var tabIds = new List<int> { 0, 1 };
+            var tabNames = new List<string> { "插件启用", "网络与端口" };
+            if (_draftProfile.EnablePersistence)
+            {
+                tabIds.Add(2);
+                tabNames.Add("数据库");
+            }
+            tabIds.Add(3);
+            tabNames.Add("安全与运维");
+
+            if (!tabIds.Contains(_configSubTab)) _configSubTab = 0;
+            int activePos = tabIds.IndexOf(_configSubTab);
+
+            BuildSubTabStrip(tabNames.ToArray(), activePos, pos =>
+            {
+                _configSubTab = tabIds[pos];
+                SwitchTab(TabId.Config);
+            });
 
             switch (_configSubTab)
             {
-                case 0: BuildConfigArchitectureSubTab(); break;
+                case 0: BuildConfigPluginsSubTab(); break;
                 case 1: BuildConfigNetworkSubTab(); break;
                 case 2: BuildConfigDatabaseSubTab(); break;
                 case 3: BuildConfigSecurityOpsSubTab(); break;
             }
 
-            // 统一底部保存操作条
             var saveBar = new VisualElement
             {
                 style =
@@ -553,76 +569,153 @@ namespace StellarNet.Lite.Editor.ControlCenter
                     flexDirection = FlexDirection.Row,
                     alignItems = Align.Center,
                     justifyContent = Justify.SpaceBetween,
-                    marginTop = 8f,
+                    flexWrap = Wrap.Wrap,
+                    marginTop = 10f,
                     paddingTop = 12f,
                     borderTopWidth = 1f,
                     borderTopColor = BorderHairline
                 }
             };
-            var hint = new Label($"保存路径: Assets/StreamingAssets/NetConfig/ (netconfig · server_profile · database_config)");
-            hint.style.fontSize = 11f;
+            var hint = new Label("配置落盘目录: Assets/StreamingAssets/NetConfig/");
+            hint.style.fontSize = 12f;
             hint.style.color = TextMuted;
             saveBar.Add(hint);
 
             var btns = CreateRow();
-            btns.Add(CreateSecondaryButton("重新加载", () =>
+            btns.Add(CreateSecondaryButton("放弃修改", () =>
             {
                 ReloadConfigDrafts();
-                SetBanner("已从磁盘重新加载配置", true);
+                SetBanner("已重新加载磁盘配置", true);
                 SwitchTab(TabId.Config);
             }));
-            var saveBtn = CreatePrimaryButton("保存全部配置", SaveAllConfigs);
+            var saveBtn = CreatePrimaryButton("保存配置", SaveAllConfigs);
             saveBtn.style.marginRight = 0f;
             btns.Add(saveBtn);
             saveBar.Add(btns);
             _contentHost.Add(saveBar);
         }
 
-        private void BuildConfigArchitectureSubTab()
+        private void BuildConfigPluginsSubTab()
         {
-            var presetCard = CreateSectionCard("服务端架构模式（决定导出时物理保留哪些扩展源码）");
-            var row = CreateRow();
-            AddPresetCard(row, "仅帧同步 (Lockstep)", "只导出核心 + Fix64 帧同步与录像，物理剔除状态同步与 HTTP",
-                _draftProfile.Preset == ServerArchitecturePreset.LockstepOnly,
-                () => { _draftProfile.ApplyPreset(ServerArchitecturePreset.LockstepOnly); SwitchTab(TabId.Config); });
+            var detectCard = CreateSectionCard("项目插件管理（按需勾选，或自动扫描项目业务代码识别）");
 
-            AddPresetCard(row, "仅状态同步 (StateSync)", "只导出核心 + AOI/量化状态同步与 ObjectSync，剔除帧同步与 HTTP",
-                _draftProfile.Preset == ServerArchitecturePreset.StateSyncOnly,
-                () => { _draftProfile.ApplyPreset(ServerArchitecturePreset.StateSyncOnly); SwitchTab(TabId.Config); });
+            var desc = new Label("Core 底座（传输层 KCP/TCP + 会话 + 服务端宿主）始终包含。下方可按项目需要自由勾选所需插件（例如仅勾选 Lockstep + HttpWeakNet），未勾选插件在配置页与导出服务端中均完全剔除。");
+            desc.style.fontSize = 12f;
+            desc.style.color = TextSecondary;
+            desc.style.whiteSpace = WhiteSpace.Normal;
+            desc.style.marginBottom = 10f;
+            detectCard.Add(desc);
 
-            AddPresetCard(row, "仅 HTTP 弱联网", "只导出 HTTP 业务路由与数据库层，零长连接/帧同步代码",
-                _draftProfile.Preset == ServerArchitecturePreset.HttpWeakNetOnly,
-                () => { _draftProfile.ApplyPreset(ServerArchitecturePreset.HttpWeakNetOnly); SwitchTab(TabId.Config); });
+            var scanRow = CreateRow();
+            scanRow.style.marginBottom = 12f;
+            scanRow.Add(CreateSecondaryButton("自动扫描项目代码并勾选已用插件", () =>
+            {
+                bool found = ServerExporter.AutoDetectUsedPluginsFromProject(_draftProfile, out string report);
+                SetBanner(report, found);
+                SwitchTab(TabId.Config);
+            }));
+            detectCard.Add(scanRow);
 
-            AddPresetCard(row, "全栈模式 (FullStack)", "包含 Core 热更 + 帧同步 + 状态同步 + HTTP 弱联网全部模块",
-                _draftProfile.Preset == ServerArchitecturePreset.FullStack,
-                () => { _draftProfile.ApplyPreset(ServerArchitecturePreset.FullStack); SwitchTab(TabId.Config); });
-            presetCard.Add(row);
-            _contentHost.Add(presetCard);
+            // 必选核心提示行
+            var coreRow = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    backgroundColor = BgInset,
+                    paddingTop = 8f,
+                    paddingBottom = 8f,
+                    paddingLeft = 10f,
+                    paddingRight = 10f,
+                    marginBottom = 8f
+                }
+            };
+            SetRadius(coreRow, 4f);
+            SetBorder(coreRow, 1f, BorderHairline);
+            var coreLbl = new Label("StellarNet Core 底座（必选）  —  传输层 KCP/TCP + 会话路由 + 服务端宿主 + 加密限流");
+            coreLbl.style.fontSize = 12f;
+            coreLbl.style.color = TextPrimary;
+            coreRow.Add(coreLbl);
+            detectCard.Add(coreRow);
 
-            var modCard = CreateSectionCard("细粒度模块裁剪清单（导出时未勾选的扩展不会拷贝也不会编译）");
-            AddConfigToggle(modCard, "Core 主服与 ALC 零断线热更", _draftProfile.EnableCoreHotfix, v => { _draftProfile.EnableCoreHotfix = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "Lockstep 定点数帧同步引擎 (Fix64 + 物理 + 快照)", _draftProfile.EnableLockstep, v => { _draftProfile.EnableLockstep = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "StateSync 2.0 状态同步 (AOI 网格 + 28B 量化)", _draftProfile.EnableStateSync, v => { _draftProfile.EnableStateSync = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "HttpWeakNet 弱联网业务路由 (鉴权 + 幂等)", _draftProfile.EnableHttpWeakNet, v => { _draftProfile.EnableHttpWeakNet = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "DefaultGameFlow 大厅与房间调度扩展", _draftProfile.EnableDefaultGameFlow, v => { _draftProfile.EnableDefaultGameFlow = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "RoomFlow 房间准备与配置扩展", _draftProfile.EnableRoomFlow, v => { _draftProfile.EnableRoomFlow = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "ObjectSync 实体同步扩展", _draftProfile.EnableObjectSync, v => { _draftProfile.EnableObjectSync = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "Replay 服务端录像存储扩展", _draftProfile.EnableReplay, v => { _draftProfile.EnableReplay = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
-            AddConfigToggle(modCard, "NetworkMonitoring 心跳与 Ping 监控扩展", _draftProfile.EnableNetworkMonitoring, v => { _draftProfile.EnableNetworkMonitoring = v; _draftProfile.Preset = ServerArchitecturePreset.Custom; });
+            // 纯勾选插件列表（无任何快捷预设按钮）
+            AddPluginCheckbox(detectCard, "Core ALC 热更新引擎", "允许服务端零断线热切业务 DLL（不选则关闭热更宿主）",
+                _draftProfile.EnableCoreHotfix, v => _draftProfile.EnableCoreHotfix = v);
+
+            AddPluginCheckbox(detectCard, "Lockstep 帧同步插件", "Q32.32 Fix64 定点数数学库 + 确定性碰撞 + 快照截断重连",
+                _draftProfile.EnableLockstep, v => _draftProfile.EnableLockstep = v);
+
+            AddPluginCheckbox(detectCard, "StateSync 状态同步插件", "2D 空间网格 AOI + Smallest-Three 28B 量化压缩",
+                _draftProfile.EnableStateSync, v => _draftProfile.EnableStateSync = v);
+
+            AddPluginCheckbox(detectCard, "HttpWeakNet 弱联网插件", "HTTP 路由分发 + Token 鉴权 + IdempotencyKey 幂等防重",
+                _draftProfile.EnableHttpWeakNet, v => _draftProfile.EnableHttpWeakNet = v);
+
+            AddPluginCheckbox(detectCard, "Persistence 数据库持久化插件", "InMemory / MySQL / MongoDB 驱动 + CAS 乐观锁 + Write-Behind 缓存",
+                _draftProfile.EnablePersistence, v => { _draftProfile.EnablePersistence = v; SwitchTab(TabId.Config); });
+
+            AddPluginCheckbox(detectCard, "Room & Lobby 房间大厅插件", "内置大厅列表、建房/入房调度、准备状态与 Ping 监控",
+                _draftProfile.EnableRoomLobby, v => _draftProfile.EnableRoomLobby = v);
+
+            AddPluginCheckbox(detectCard, "ObjectSync 实体同步插件", "基于服务端组件的实体位置/动画状态同步",
+                _draftProfile.EnableObjectSync, v => _draftProfile.EnableObjectSync = v);
+
+            AddPluginCheckbox(detectCard, "Replay 服务端录像插件", "服务端录制流与分段下载存储",
+                _draftProfile.EnableReplay, v => _draftProfile.EnableReplay = v);
 
             var sep = new VisualElement { style = { height = 1f, backgroundColor = BorderHairline, marginTop = 8f, marginBottom = 8f } };
-            modCard.Add(sep);
-            AddConfigToggle(modCard, "导出时附带官方 Demo 示例服务端（正式业务项目建议关闭以保持源码极简）", _draftProfile.IncludeDemoServers, v => _draftProfile.IncludeDemoServers = v);
-            _contentHost.Add(modCard);
+            detectCard.Add(sep);
+
+            AddPluginCheckbox(detectCard, "附带官方 Demo 示例服务端", "仅在体验官方 Demo 时勾选；正式项目请保持关闭",
+                _draftProfile.IncludeDemoServers, v => _draftProfile.IncludeDemoServers = v);
+
+            _contentHost.Add(detectCard);
+        }
+
+        private static void AddPluginCheckbox(VisualElement parent, string title, string subtitle, bool value, Action<bool> onChanged)
+        {
+            var row = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.SpaceBetween,
+                    paddingTop = 6f,
+                    paddingBottom = 6f,
+                    paddingLeft = 4f,
+                    paddingRight = 4f,
+                    borderBottomWidth = 1f,
+                    borderBottomColor = new Color(0.18f, 0.18f, 0.20f)
+                }
+            };
+
+            var toggle = new Toggle(title) { value = value };
+            toggle.style.fontSize = 13f;
+            toggle.style.color = TextPrimary;
+            toggle.style.minWidth = 240f;
+            toggle.RegisterValueChangedCallback(e => onChanged(e.newValue));
+            row.Add(toggle);
+
+            var sub = new Label(subtitle);
+            sub.style.fontSize = 12f;
+            sub.style.color = TextMuted;
+            sub.style.flexGrow = 1f;
+            sub.style.whiteSpace = WhiteSpace.Normal;
+            sub.style.unityTextAlign = TextAnchor.MiddleRight;
+            row.Add(sub);
+
+            parent.Add(row);
         }
 
         private void BuildConfigNetworkSubTab()
         {
-            var netCard = CreateSectionCard("基础网络与房间生命周期 (netconfig.json)");
+            var netCard = CreateSectionCard("Core 网络与房间生命周期 (netconfig.json)");
             var trChoices = new List<string> { "kcp", "tcp" };
             int trIdx = Math.Max(0, trChoices.IndexOf((_draftProfile.Transport ?? "kcp").ToLowerInvariant()));
-            var trField = new PopupField<string>("默认传输层协议", trChoices, trIdx);
+            var trField = new PopupField<string>("传输层协议", trChoices, trIdx);
+            trField.style.fontSize = 12f;
             trField.RegisterValueChangedCallback(e => _draftProfile.Transport = e.newValue);
             netCard.Add(trField);
 
@@ -632,56 +725,63 @@ namespace StellarNet.Lite.Editor.ControlCenter
             AddIntField(netCard, "最大连接数", _draftNetConfig.MaxConnections, v => _draftNetConfig.MaxConnections = Mathf.Max(1, v));
             AddTextField(netCard, "最低客户端版本号", _draftNetConfig.MinClientVersion, v => _draftNetConfig.MinClientVersion = v.Trim());
             AddIntField(netCard, "房间工作线程数 (0=自动)", _draftNetConfig.RoomWorkerCount, v => _draftNetConfig.RoomWorkerCount = Mathf.Max(0, v));
-            AddIntField(netCard, "房间最大存活时间 (小时)", _draftNetConfig.MaxRoomLifetimeHours, v => _draftNetConfig.MaxRoomLifetimeHours = Mathf.Max(1, v));
+            AddIntField(netCard, "房间最大存活 (小时)", _draftNetConfig.MaxRoomLifetimeHours, v => _draftNetConfig.MaxRoomLifetimeHours = Mathf.Max(1, v));
             AddIntField(netCard, "大厅离线保留 (分钟)", _draftNetConfig.OfflineTimeoutLobbyMinutes, v => _draftNetConfig.OfflineTimeoutLobbyMinutes = Mathf.Max(1, v));
-            AddIntField(netCard, "房间离线重连保留 (分钟)", _draftNetConfig.OfflineTimeoutRoomMinutes, v => _draftNetConfig.OfflineTimeoutRoomMinutes = Mathf.Max(1, v));
-            AddIntField(netCard, "空房间自动销毁 (分钟)", _draftNetConfig.EmptyRoomTimeoutMinutes, v => _draftNetConfig.EmptyRoomTimeoutMinutes = Mathf.Max(1, v));
+            AddIntField(netCard, "房间重连保留 (分钟)", _draftNetConfig.OfflineTimeoutRoomMinutes, v => _draftNetConfig.OfflineTimeoutRoomMinutes = Mathf.Max(1, v));
+            AddIntField(netCard, "空房间清理 (分钟)", _draftNetConfig.EmptyRoomTimeoutMinutes, v => _draftNetConfig.EmptyRoomTimeoutMinutes = Mathf.Max(1, v));
             _contentHost.Add(netCard);
 
-            var syncCard = CreateSectionCard("同步扩展端口与参数 (server_profile.json)");
+            // 仅渲染已勾选插件的专属配置卡片，未勾选的完全不出现！
             if (_draftProfile.EnableLockstep)
             {
-                AddIntField(syncCard, "Lockstep 帧同步端口", _draftProfile.LockstepPort, v => _draftProfile.LockstepPort = (ushort)Mathf.Clamp(v, 1, 65535));
-                AddIntField(syncCard, "Lockstep 逻辑帧率 (Hz)", _draftProfile.LockstepTickRate, v => _draftProfile.LockstepTickRate = Mathf.Clamp(v, 10, 60));
-                AddIntField(syncCard, "Lockstep 快照截断间隔 (帧)", _draftProfile.LockstepSnapshotIntervalFrames, v => _draftProfile.LockstepSnapshotIntervalFrames = Mathf.Max(20, v));
+                var lsCard = CreateSectionCard("Lockstep 帧同步插件参数");
+                AddIntField(lsCard, "帧同步端口", _draftProfile.LockstepPort, v => _draftProfile.LockstepPort = (ushort)Mathf.Clamp(v, 1, 65535));
+                AddIntField(lsCard, "逻辑帧率 (Hz)", _draftProfile.LockstepTickRate, v => _draftProfile.LockstepTickRate = Mathf.Clamp(v, 10, 60));
+                AddIntField(lsCard, "长对局快照间隔 (帧)", _draftProfile.LockstepSnapshotIntervalFrames, v => _draftProfile.LockstepSnapshotIntervalFrames = Mathf.Max(20, v));
+                _contentHost.Add(lsCard);
             }
+
             if (_draftProfile.EnableStateSync)
             {
-                AddIntField(syncCard, "StateSync 状态同步端口", _draftProfile.StateSyncPort, v => _draftProfile.StateSyncPort = (ushort)Mathf.Clamp(v, 1, 65535));
-                AddIntField(syncCard, "StateSync 广播频率 (Hz)", _draftProfile.StateSyncBroadcastHz, v => _draftProfile.StateSyncBroadcastHz = Mathf.Clamp(v, 10, 60));
+                var ssCard = CreateSectionCard("StateSync 状态同步插件参数");
+                AddIntField(ssCard, "状态同步端口", _draftProfile.StateSyncPort, v => _draftProfile.StateSyncPort = (ushort)Mathf.Clamp(v, 1, 65535));
+                AddIntField(ssCard, "广播频率 (Hz)", _draftProfile.StateSyncBroadcastHz, v => _draftProfile.StateSyncBroadcastHz = Mathf.Clamp(v, 10, 60));
                 var aoiField = new FloatField("AOI 空间网格边长 (m)") { value = _draftProfile.StateSyncAoiCellSize };
+                aoiField.style.fontSize = 12f;
                 aoiField.RegisterValueChangedCallback(e => _draftProfile.StateSyncAoiCellSize = Mathf.Max(1f, e.newValue));
-                syncCard.Add(aoiField);
+                ssCard.Add(aoiField);
+                _contentHost.Add(ssCard);
             }
+
             if (_draftProfile.EnableHttpWeakNet)
             {
-                AddIntField(syncCard, "HTTP 弱联网端口", _draftProfile.HttpPort, v => _draftProfile.HttpPort = (ushort)Mathf.Clamp(v, 1, 65535));
-                AddTextField(syncCard, "HTTP 绑定地址", _draftProfile.HttpBindHost, v => _draftProfile.HttpBindHost = v.Trim());
+                var httpCard = CreateSectionCard("HttpWeakNet 弱联网插件参数");
+                AddIntField(httpCard, "HTTP 监听端口", _draftProfile.HttpPort, v => _draftProfile.HttpPort = (ushort)Mathf.Clamp(v, 1, 65535));
+                AddTextField(httpCard, "HTTP 绑定地址", _draftProfile.HttpBindHost, v => _draftProfile.HttpBindHost = v.Trim());
+                _contentHost.Add(httpCard);
             }
-            if (!_draftProfile.EnableLockstep && !_draftProfile.EnableStateSync && !_draftProfile.EnableHttpWeakNet)
-            {
-                var empty = new Label("当前仅启用了 Core 主服，未启用额外同步扩展。");
-                empty.style.color = TextMuted;
-                syncCard.Add(empty);
-            }
-            _contentHost.Add(syncCard);
         }
 
         private void BuildConfigDatabaseSubTab()
         {
-            var dbCard = CreateSectionCard("服务端数据库与 Write-Behind 缓存配置 (database_config.json)");
-            var note = new Label("导出时将根据此处选定的驱动自动裁剪 NuGet 依赖（例如选择 InMemory 时不打包 MySqlConnector 与 MongoDB.Driver）。");
-            note.style.fontSize = 11f;
+            var dbCard = CreateSectionCard("Persistence 数据库插件配置 (database_config.json)");
+            var note = new Label("导出时仅引入此处选定驱动的 NuGet 包（如 InMemory 不包含 MySqlConnector / MongoDB.Driver）。");
+            note.style.fontSize = 12f;
             note.style.color = TextSecondary;
             note.style.whiteSpace = WhiteSpace.Normal;
-            note.style.marginBottom = 8f;
+            note.style.marginBottom = 10f;
             dbCard.Add(note);
 
-            var providerField = new EnumField("数据库驱动 Provider", _draftDbConfig.Provider);
-            var connField = new TextField("连接字符串 ConnectionString") { value = _draftDbConfig.ConnectionString ?? string.Empty };
-            var nameField = new TextField("数据库名 DatabaseName") { value = _draftDbConfig.DatabaseName ?? "stellarnet" };
-            var localDirField = new TextField("InMemory 本地快照目录") { value = _draftDbConfig.LocalJsonDirectory ?? string.Empty };
-            var flushField = new IntegerField("Write-Behind 自动落盘间隔 (秒)") { value = _draftDbConfig.AutoFlushIntervalSeconds };
+            var providerField = new EnumField("数据库驱动", _draftDbConfig.Provider);
+            providerField.style.fontSize = 12f;
+            var connField = new TextField("连接字符串") { value = _draftDbConfig.ConnectionString ?? string.Empty };
+            connField.style.fontSize = 12f;
+            var nameField = new TextField("数据库名") { value = _draftDbConfig.DatabaseName ?? "stellarnet" };
+            nameField.style.fontSize = 12f;
+            var localDirField = new TextField("InMemory 快照目录") { value = _draftDbConfig.LocalJsonDirectory ?? string.Empty };
+            localDirField.style.fontSize = 12f;
+            var flushField = new IntegerField("Write-Behind 落盘间隔 (秒)") { value = _draftDbConfig.AutoFlushIntervalSeconds };
+            flushField.style.fontSize = 12f;
 
             providerField.RegisterValueChangedCallback(e => _draftDbConfig.Provider = (DatabaseProviderType)e.newValue);
             connField.RegisterValueChangedCallback(e => _draftDbConfig.ConnectionString = e.newValue);
@@ -696,38 +796,29 @@ namespace StellarNet.Lite.Editor.ControlCenter
             dbCard.Add(flushField);
 
             var tplRow = CreateRow(10f);
-            tplRow.Add(CreateSecondaryButton("切换 InMemory 模板", () =>
-            {
-                _draftDbConfig.Provider = DatabaseProviderType.InMemory;
-                _draftDbConfig.ConnectionString = string.Empty;
-                SwitchTab(TabId.Config);
-            }));
-            tplRow.Add(CreateSecondaryButton("填充 MySQL 模板", () =>
-            {
-                _draftDbConfig.Provider = DatabaseProviderType.MySql;
-                _draftDbConfig.ConnectionString = "Server=127.0.0.1;Port=3306;Database=stellarnet;Uid=root;Pwd=stellarnet123;SslMode=None;";
-                SwitchTab(TabId.Config);
-            }));
-            tplRow.Add(CreateSecondaryButton("填充 MongoDB 模板", () =>
-            {
-                _draftDbConfig.Provider = DatabaseProviderType.MongoDb;
-                _draftDbConfig.ConnectionString = "mongodb://127.0.0.1:27017";
-                SwitchTab(TabId.Config);
-            }));
+            tplRow.Add(CreateSecondaryButton("InMemory", () => { _draftDbConfig.Provider = DatabaseProviderType.InMemory; _draftDbConfig.ConnectionString = string.Empty; SwitchTab(TabId.Config); }));
+            tplRow.Add(CreateSecondaryButton("MySQL 示例串", () => { _draftDbConfig.Provider = DatabaseProviderType.MySql; _draftDbConfig.ConnectionString = "Server=127.0.0.1;Port=3306;Database=stellarnet;Uid=root;Pwd=stellarnet123;SslMode=None;"; SwitchTab(TabId.Config); }));
+            tplRow.Add(CreateSecondaryButton("MongoDB 示例串", () => { _draftDbConfig.Provider = DatabaseProviderType.MongoDb; _draftDbConfig.ConnectionString = "mongodb://127.0.0.1:27017"; SwitchTab(TabId.Config); }));
             dbCard.Add(tplRow);
             _contentHost.Add(dbCard);
         }
 
         private void BuildConfigSecurityOpsSubTab()
         {
-            var opsCard = CreateSectionCard("安全防护、监控探针与热更目录 (server_profile.json)");
-            AddIntField(opsCard, "Admin / Prometheus 运维端口", _draftProfile.AdminPort, v => _draftProfile.AdminPort = (ushort)Mathf.Clamp(v, 0, 65535));
-            AddTextField(opsCard, "Admin 绑定地址 (容器部署填 0.0.0.0)", _draftProfile.AdminBindHost, v => _draftProfile.AdminBindHost = v.Trim());
-            AddConfigToggle(opsCard, "启用 Prometheus /metrics、/healthz 与 /readyz", _draftProfile.EnablePrometheusMetrics, v => _draftProfile.EnablePrometheusMetrics = v);
-            AddIntField(opsCard, "单连接限流阈值 (Packets / Sec)", _draftProfile.RateLimitPacketsPerSec, v => _draftProfile.RateLimitPacketsPerSec = Mathf.Max(10, v));
-            AddConfigToggle(opsCard, "启用服务端移动速度与瞬移反作弊校验", _draftProfile.EnableMovementAntiCheat, v => _draftProfile.EnableMovementAntiCheat = v);
-            AddIntField(opsCard, "按天滚动日志文件保留天数", _draftProfile.LogRetentionDays, v => _draftProfile.LogRetentionDays = Mathf.Clamp(v, 1, 365));
-            AddTextField(opsCard, "热更 DLL 存放目录名", _draftProfile.HotfixDirectory, v => _draftProfile.HotfixDirectory = string.IsNullOrWhiteSpace(v) ? "Hotfix" : v.Trim());
+            var opsCard = CreateSectionCard("安全防护、监控与热更运维参数");
+            AddIntField(opsCard, "Admin / Prometheus 端口", _draftProfile.AdminPort, v => _draftProfile.AdminPort = (ushort)Mathf.Clamp(v, 0, 65535));
+            AddTextField(opsCard, "Admin 绑定地址 (容器填 0.0.0.0)", _draftProfile.AdminBindHost, v => _draftProfile.AdminBindHost = v.Trim());
+            AddConfigToggle(opsCard, "启用 Prometheus /metrics、/healthz、/readyz", _draftProfile.EnablePrometheusMetrics, v => _draftProfile.EnablePrometheusMetrics = v);
+            AddIntField(opsCard, "单连接限流阈值 (Packets/Sec)", _draftProfile.RateLimitPacketsPerSec, v => _draftProfile.RateLimitPacketsPerSec = Mathf.Max(10, v));
+            if (_draftProfile.EnableStateSync)
+            {
+                AddConfigToggle(opsCard, "启用 StateSync 移动反作弊校验", _draftProfile.EnableMovementAntiCheat, v => _draftProfile.EnableMovementAntiCheat = v);
+            }
+            AddIntField(opsCard, "滚动日志文件保留天数", _draftProfile.LogRetentionDays, v => _draftProfile.LogRetentionDays = Mathf.Clamp(v, 1, 365));
+            if (_draftProfile.EnableCoreHotfix)
+            {
+                AddTextField(opsCard, "Hotfix DLL 目录名", _draftProfile.HotfixDirectory, v => _draftProfile.HotfixDirectory = string.IsNullOrWhiteSpace(v) ? "Hotfix" : v.Trim());
+            }
             _contentHost.Add(opsCard);
         }
 
@@ -737,8 +828,11 @@ namespace StellarNet.Lite.Editor.ControlCenter
             string netPath = Path.Combine(ServerExporter.ProjectNetConfigDir, NetConfigLoader.ConfigFileName);
             File.WriteAllText(netPath, JsonConvert.SerializeObject(_draftNetConfig, Formatting.Indented), new UTF8Encoding(false));
             ServerExporter.SaveProjectServerProfile(_draftProfile);
-            ServerExporter.SaveProjectDatabaseConfig(_draftDbConfig);
-            SetBanner($"全部配置已保存 ({_draftProfile.BuildSummaryLine()} · DB: {_draftDbConfig.Provider})", true);
+            if (_draftProfile.EnablePersistence)
+            {
+                ServerExporter.SaveProjectDatabaseConfig(_draftDbConfig);
+            }
+            SetBanner($"配置已保存  |  {_draftProfile.BuildSummaryLine()}", true);
         }
 
         #endregion
@@ -747,14 +841,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private void BuildServerAndHotfixTab()
         {
-            AddPageHeader("服务端与热更", "严格按「配置中心」自动裁剪导出 .NET 8 服务端，并提供热更 DLL 编译与控制台命令小工具");
+            AddPageHeader("服务端与热更", "严格按已勾选插件物理裁剪导出 .NET 8 服务端，未勾选模块零残留");
 
             ServerProfileConfig prof = ServerExporter.LoadProjectServerProfile();
             DatabaseConfig db = ServerExporter.LoadProjectDatabaseConfig();
             NetConfig net = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
             ServerExportOptions opts = ServerExportOptions.LoadSaved();
 
-            // 1. 只读配置摘要栏（不再在此处重复修改网络/数据库/模块！）
+            // 1. 只读插件摘要栏（仅列出已启用的插件，绝不显示未启用插件！）
             var summaryBar = new VisualElement
             {
                 style =
@@ -764,9 +858,9 @@ namespace StellarNet.Lite.Editor.ControlCenter
                     justifyContent = Justify.SpaceBetween,
                     flexWrap = Wrap.Wrap,
                     backgroundColor = BgSurface,
-                    paddingTop = 10f,
-                    paddingBottom = 10f,
-                    paddingLeft = 14f,
+                    paddingTop = 12f,
+                    paddingBottom = 12f,
+                    paddingLeft = 16f,
                     paddingRight = 14f,
                     marginBottom = 14f
                 }
@@ -775,32 +869,44 @@ namespace StellarNet.Lite.Editor.ControlCenter
             SetBorder(summaryBar, 1f, BorderHairline);
 
             var sumLeft = new VisualElement { style = { flexShrink = 1f } };
-            var sumTitle = new Label($"生效配置: {prof.Preset}  ·  {prof.Transport.ToUpperInvariant()}  ·  DB: {db.Provider}  ·  Demo示例服: {(prof.IncludeDemoServers ? "包含" : "已精简")}");
-            sumTitle.style.fontSize = 12f;
+            var sumTitle = new Label($"已启用插件: {string.Join("  +  ", prof.GetEnabledPluginNames())}");
+            sumTitle.style.fontSize = 13f;
             sumTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
             sumTitle.style.color = TextPrimary;
             sumLeft.Add(sumTitle);
 
-            var sumDetail = new Label($"Core :{net.Port}  |  Lockstep {(prof.EnableLockstep ? ":" + prof.LockstepPort : "裁剪")}  |  StateSync {(prof.EnableStateSync ? ":" + prof.StateSyncPort : "裁剪")}  |  HTTP {(prof.EnableHttpWeakNet ? ":" + prof.HttpPort : "裁剪")}  |  Admin :{prof.AdminPort}");
-            sumDetail.style.fontSize = 11f;
+            var portParts = new List<string> { $"传输 {prof.Transport.ToUpperInvariant()}", $"Core :{net.Port}" };
+            if (prof.EnableLockstep) portParts.Add($"Lockstep :{prof.LockstepPort}");
+            if (prof.EnableStateSync) portParts.Add($"StateSync :{prof.StateSyncPort}");
+            if (prof.EnableHttpWeakNet) portParts.Add($"HTTP :{prof.HttpPort}");
+            if (prof.EnablePersistence) portParts.Add($"DB {db.Provider}");
+            if (prof.EnablePrometheusMetrics && prof.AdminPort > 0) portParts.Add($"Admin :{prof.AdminPort}");
+
+            var sumDetail = new Label(string.Join("  |  ", portParts));
+            sumDetail.style.fontSize = 12f;
             sumDetail.style.color = TextSecondary;
-            sumDetail.style.marginTop = 2f;
+            sumDetail.style.marginTop = 3f;
             sumLeft.Add(sumDetail);
             summaryBar.Add(sumLeft);
 
-            var editCfgBtn = CreateSecondaryButton("修改配置", () => SwitchTab(TabId.Config), 26f);
+            var editCfgBtn = CreateSecondaryButton("修改插件与配置", () => SwitchTab(TabId.Config), 28f);
             editCfgBtn.style.marginRight = 0f;
             summaryBar.Add(editCfgBtn);
             _contentHost.Add(summaryBar);
 
-            // 2. 导出与发布卡片
-            var expCard = CreateSectionCard("裁剪导出与发布 (.NET 8)");
+            // 2. 导出与发布
+            var expCard = CreateSectionCard("导出与发布 (.NET 8)");
             var outDirField = new TextField("导出目录") { value = opts.OutputDirectory };
+            outDirField.style.fontSize = 12f;
             var bizDirsField = new TextField("业务纯 C# 目录 (分号分隔)") { value = opts.BusinessSourceDirs };
+            bizDirsField.style.fontSize = 12f;
             var genToggle = new Toggle("打包 Assets/StellarNetLiteGenerated 服务端注册表") { value = opts.IncludeGeneratedRegistries };
+            genToggle.style.fontSize = 12f;
             var bizTargetDrop = new PopupField<string>("业务代码归属", new List<string> { "Host (编译进主服)", "Hotfix (编译进热更 DLL)" }, opts.BusinessTarget == ServerBusinessTarget.Hotfix ? 1 : 0);
+            bizTargetDrop.style.fontSize = 12f;
             var ridChoices = new List<string> { "portable", "win-x64", "linux-x64" };
             var ridDrop = new PopupField<string>("发布目标平台", ridChoices, Math.Max(0, ridChoices.IndexOf(opts.TargetRuntime)));
+            ridDrop.style.fontSize = 12f;
 
             expCard.Add(outDirField);
             expCard.Add(bizDirsField);
@@ -849,66 +955,69 @@ namespace StellarNet.Lite.Editor.ControlCenter
             expCard.Add(expRow);
             _contentHost.Add(expCard);
 
-            // 3. 热更发布小工具（Unity 编译新版热更 DLL + C# 控制台命令更新 + 可选 HTTP 推送）
-            var hfCard = CreateSectionCard("热更发布小工具 (Hotfix Publisher)");
-            var hfDesc = new Label("编译最新业务热更 DLL 后，自动生成带时间戳版本号副本并同步至 Publish/*/Hotfix/。在运行中的 C# 控制台服务端直接输入 `hotfix`（自动载入最新）或粘贴下方完整命令即可零断线切换。");
-            hfDesc.style.fontSize = 11f;
-            hfDesc.style.color = TextSecondary;
-            hfDesc.style.whiteSpace = WhiteSpace.Normal;
-            hfDesc.style.marginBottom = 10f;
-            hfCard.Add(hfDesc);
-
-            var hfRow = CreateRow();
-            hfRow.Add(CreatePrimaryButton("编译新版 Hotfix DLL", () =>
+            // 3. 热更发布小工具（仅在启用 Core Hotfix 时显示）
+            if (prof.EnableCoreHotfix)
             {
-                _lastHotfixBuild = ServerExporter.BuildHotfixDll(outDirField.value.Trim(), syncBusinessCodeFirst: true);
-                SetBanner(_lastHotfixBuild.Message, _lastHotfixBuild.Success);
-                SwitchTab(TabId.ServerAndHotfix);
-            }));
-            hfRow.Add(CreateSecondaryButton("复制快捷命令: hotfix", () =>
-            {
-                EditorGUIUtility.systemCopyBuffer = "hotfix";
-                SetBanner("已复制控制台命令: hotfix（粘贴到服务端窗口回车即可热更最新 DLL）", true);
-            }));
-            hfRow.Add(CreateSecondaryButton("打开 Hotfix 目录", () =>
-            {
-                string hfDir = Path.Combine(outDirField.value.Trim(), "Hotfix");
-                if (Directory.Exists(hfDir)) EditorUtility.RevealInFinder(hfDir);
-                else SetBanner("Hotfix 目录尚未生成，请先点击「编译新版 Hotfix DLL」。", false);
-            }));
-            hfCard.Add(hfRow);
+                var hfCard = CreateSectionCard("热更发布小工具 (Hotfix Publisher)");
+                var hfDesc = new Label("编译最新热更 DLL 并自动复制至 Hotfix/ 与 Publish/*/Hotfix/。在运行中的 C# 控制台服务端输入 `hotfix` 即可零断线加载最新版本，或粘贴下方完整版本命令精准更新。");
+                hfDesc.style.fontSize = 12f;
+                hfDesc.style.color = TextSecondary;
+                hfDesc.style.whiteSpace = WhiteSpace.Normal;
+                hfDesc.style.marginBottom = 10f;
+                hfCard.Add(hfDesc);
 
-            // 命令行预览框（始终可见）
-            string cmdPreview = _lastHotfixBuild != null && _lastHotfixBuild.Success
-                ? $"# 方式 1：服务端控制台直接输入（自动识别 Hotfix/ 最新 DLL）\nhotfix\n\n# 方式 2：指定本次编译版本（精准切换/回滚）\n{_lastHotfixBuild.ConsoleCommand}"
-                : "# 点击「编译新版 Hotfix DLL」后将自动生成版本化 DLL 与对应控制台热更命令\nhotfix";
-
-            var cmdBox = CreateCodeBox(cmdPreview);
-            cmdBox.style.marginTop = 10f;
-            hfCard.Add(cmdBox);
-
-            // 远程 Admin HTTP 辅助按钮（端口自动从配置中心读取）
-            var adminRow = CreateRow(10f);
-            if (_lastHotfixBuild != null && _lastHotfixBuild.Success)
-            {
-                adminRow.Add(CreateSecondaryButton("复制本次精准命令", () =>
+                var hfRow = CreateRow();
+                hfRow.Add(CreatePrimaryButton("编译新版 Hotfix DLL", () =>
                 {
-                    EditorGUIUtility.systemCopyBuffer = _lastHotfixBuild.ConsoleCommand;
-                    SetBanner("已复制: " + _lastHotfixBuild.ConsoleCommand, true);
+                    _lastHotfixBuild = ServerExporter.BuildHotfixDll(outDirField.value.Trim(), syncBusinessCodeFirst: true);
+                    SetBanner(_lastHotfixBuild.Message, _lastHotfixBuild.Success);
+                    SwitchTab(TabId.ServerAndHotfix);
                 }));
-            }
-            adminRow.Add(CreateSecondaryButton($"HTTP 远程推送 (:{prof.AdminPort})", () =>
-            {
-                string dllPath = _lastHotfixBuild != null && _lastHotfixBuild.Success
-                    ? _lastHotfixBuild.VersionedDllPath
-                    : Path.Combine(outDirField.value.Trim(), "Hotfix", "StellarNet.ServerHotfix.dll");
-                CallAdmin(prof.AdminPort, "hotfix", JsonConvert.SerializeObject(new { dllPath }));
-            }));
-            adminRow.Add(CreateSecondaryButton($"查询在线状态 (:{prof.AdminPort})", () => CallAdmin(prof.AdminPort, "status", null)));
-            adminRow.Add(CreateSecondaryButton("热重载配置", () => CallAdmin(prof.AdminPort, "reload-config", "{}")));
-            hfCard.Add(adminRow);
+                hfRow.Add(CreateSecondaryButton("复制命令: hotfix", () =>
+                {
+                    EditorGUIUtility.systemCopyBuffer = "hotfix";
+                    SetBanner("已复制控制台命令: hotfix", true);
+                }));
+                hfRow.Add(CreateSecondaryButton("打开 Hotfix 目录", () =>
+                {
+                    string hfDir = Path.Combine(outDirField.value.Trim(), "Hotfix");
+                    if (Directory.Exists(hfDir)) EditorUtility.RevealInFinder(hfDir);
+                    else SetBanner("Hotfix 目录尚未生成，请先编译。", false);
+                }));
+                hfCard.Add(hfRow);
 
-            _contentHost.Add(hfCard);
+                string cmdPreview = _lastHotfixBuild != null && _lastHotfixBuild.Success
+                    ? $"# 自动加载最新 DLL\nhotfix\n\n# 精准加载本次编译版本\n{_lastHotfixBuild.ConsoleCommand}"
+                    : "# 点击「编译新版 Hotfix DLL」后生成带时间戳版本 DLL 与控制台命令\nhotfix";
+
+                var cmdBox = CreateCodeBox(cmdPreview);
+                cmdBox.style.marginTop = 10f;
+                hfCard.Add(cmdBox);
+
+                var adminRow = CreateRow(10f);
+                if (_lastHotfixBuild != null && _lastHotfixBuild.Success)
+                {
+                    adminRow.Add(CreateSecondaryButton("复制完整路径命令", () =>
+                    {
+                        EditorGUIUtility.systemCopyBuffer = _lastHotfixBuild.ConsoleCommand;
+                        SetBanner("已复制: " + _lastHotfixBuild.ConsoleCommand, true);
+                    }));
+                }
+                if (prof.EnablePrometheusMetrics && prof.AdminPort > 0)
+                {
+                    adminRow.Add(CreateSecondaryButton($"HTTP 远程推送 (:{prof.AdminPort})", () =>
+                    {
+                        string dllPath = _lastHotfixBuild != null && _lastHotfixBuild.Success
+                            ? _lastHotfixBuild.VersionedDllPath
+                            : Path.Combine(outDirField.value.Trim(), "Hotfix", "StellarNet.ServerHotfix.dll");
+                        CallAdmin(prof.AdminPort, "hotfix", JsonConvert.SerializeObject(new { dllPath }));
+                    }));
+                    adminRow.Add(CreateSecondaryButton($"查询在线状态 (:{prof.AdminPort})", () => CallAdmin(prof.AdminPort, "status", null)));
+                    adminRow.Add(CreateSecondaryButton("热重载配置", () => CallAdmin(prof.AdminPort, "reload-config", "{}")));
+                }
+                hfCard.Add(adminRow);
+                _contentHost.Add(hfCard);
+            }
         }
 
         private void CallAdmin(int port, string action, string jsonBody)
@@ -918,9 +1027,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 using (var wc = new WebClient { Encoding = Encoding.UTF8 })
                 {
                     string url = $"http://127.0.0.1:{port}/admin/{action}";
-                    string resp = jsonBody == null
-                        ? wc.DownloadString(url)
-                        : UploadJson(wc, url, jsonBody);
+                    string resp = jsonBody == null ? wc.DownloadString(url) : UploadJson(wc, url, jsonBody);
                     SetBanner($"Admin /{action}: {resp}", true);
                 }
             }
@@ -972,9 +1079,13 @@ namespace StellarNet.Lite.Editor.ControlCenter
             card.Add(_mpLiveMetricsLabel);
 
             var clientCountField = new IntegerField("初始客户端数量") { value = 2 };
+            clientCountField.style.fontSize = 12f;
             var latSlider = new SliderInt("单向延迟 (ms)", 0, 400) { value = session.NetworkProfile?.OneWayLatencyMs ?? 0, showInputField = true };
+            latSlider.style.fontSize = 12f;
             var jitSlider = new SliderInt("随机抖动 (±ms)", 0, 150) { value = session.NetworkProfile?.JitterMs ?? 0, showInputField = true };
+            jitSlider.style.fontSize = 12f;
             var lossSlider = new Slider("丢包率 (%)", 0f, 30f) { value = (session.NetworkProfile?.PacketLossRate ?? 0f) * 100f, showInputField = true };
+            lossSlider.style.fontSize = 12f;
 
             latSlider.RegisterValueChangedCallback(e => { if (session.NetworkProfile != null) session.NetworkProfile.OneWayLatencyMs = e.newValue; });
             jitSlider.RegisterValueChangedCallback(e => { if (session.NetworkProfile != null) session.NetworkProfile.JitterMs = e.newValue; });
@@ -1012,22 +1123,34 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private void BuildScaffoldSubTab()
         {
-            var roomCard = CreateSectionCard("房间玩法组件 (Protocol + ServerRoomComponent + ClientRoomComponent)");
-            var featName = new TextField("玩法名称") { value = "BattleArena" };
-            var syncDrop = new PopupField<string>("同步模式", new List<string> { "StateSync", "Lockstep" }, 0);
-            roomCard.Add(featName);
-            roomCard.Add(syncDrop);
-            var rRow = CreateRow(8f);
-            rRow.Add(CreatePrimaryButton("生成房间组件", () =>
+            var prof = ServerExporter.LoadProjectServerProfile();
+
+            if (prof.EnableLockstep || prof.EnableStateSync || prof.EnableRoomLobby)
             {
-                var r = StellarNetCodeScaffolder.ScaffoldRoomComponent(featName.value, syncDrop.value);
-                SetBanner(r.Message, r.Success);
-            }));
-            roomCard.Add(rRow);
-            _contentHost.Add(roomCard);
+                var roomCard = CreateSectionCard("房间玩法组件 (Protocol + ServerRoomComponent + ClientRoomComponent)");
+                var featName = new TextField("玩法名称") { value = "BattleArena" };
+                featName.style.fontSize = 12f;
+                var modes = new List<string>();
+                if (prof.EnableStateSync) modes.Add("StateSync");
+                if (prof.EnableLockstep) modes.Add("Lockstep");
+                if (modes.Count == 0) { modes.Add("StateSync"); modes.Add("Lockstep"); }
+                var syncDrop = new PopupField<string>("同步模式", modes, 0);
+                syncDrop.style.fontSize = 12f;
+                roomCard.Add(featName);
+                roomCard.Add(syncDrop);
+                var rRow = CreateRow(8f);
+                rRow.Add(CreatePrimaryButton("生成房间组件", () =>
+                {
+                    var r = StellarNetCodeScaffolder.ScaffoldRoomComponent(featName.value, syncDrop.value);
+                    SetBanner(r.Message, r.Success);
+                }));
+                roomCard.Add(rRow);
+                _contentHost.Add(roomCard);
+            }
 
             var modCard = CreateSectionCard("全局业务模块 (Protocol + ServerModule + ClientModule)");
             var modName = new TextField("模块名称") { value = "Mail" };
+            modName.style.fontSize = 12f;
             modCard.Add(modName);
             var mRow = CreateRow(8f);
             mRow.Add(CreatePrimaryButton("生成全局模块", () =>
@@ -1038,26 +1161,45 @@ namespace StellarNet.Lite.Editor.ControlCenter
             modCard.Add(mRow);
             _contentHost.Add(modCard);
 
-            var httpCard = CreateSectionCard("HTTP 弱联网接口与数据库持久化实体");
-            var epName = new TextField("接口名称") { value = "ClaimQuest" };
-            var epRoute = new TextField("路由路径") { value = "/api/quest/claim" };
-            var entName = new TextField("实体名称") { value = "PlayerBag" };
-            httpCard.Add(epName);
-            httpCard.Add(epRoute);
-            httpCard.Add(entName);
-            var hRow = CreateRow(8f);
-            hRow.Add(CreateSecondaryButton("生成 HTTP 接口", () =>
+            if (prof.EnableHttpWeakNet || prof.EnablePersistence)
             {
-                var r = StellarNetCodeScaffolder.ScaffoldHttpEndpoint(epRoute.value, epName.value);
-                SetBanner(r.Message, r.Success);
-            }));
-            hRow.Add(CreateSecondaryButton("生成 DB 实体与 CAS 仓储", () =>
-            {
-                var r = StellarNetCodeScaffolder.ScaffoldDbEntity(entName.value);
-                SetBanner(r.Message, r.Success);
-            }));
-            httpCard.Add(hRow);
-            _contentHost.Add(httpCard);
+                var httpCard = CreateSectionCard("弱联网 HTTP 接口与数据库实体");
+                TextField epName = null, epRoute = null, entName = null;
+                if (prof.EnableHttpWeakNet)
+                {
+                    epName = new TextField("HTTP 接口名称") { value = "ClaimQuest" };
+                    epName.style.fontSize = 12f;
+                    epRoute = new TextField("HTTP 路由路径") { value = "/api/quest/claim" };
+                    epRoute.style.fontSize = 12f;
+                    httpCard.Add(epName);
+                    httpCard.Add(epRoute);
+                }
+                if (prof.EnablePersistence)
+                {
+                    entName = new TextField("数据库实体名称") { value = "PlayerBag" };
+                    entName.style.fontSize = 12f;
+                    httpCard.Add(entName);
+                }
+                var hRow = CreateRow(8f);
+                if (prof.EnableHttpWeakNet)
+                {
+                    hRow.Add(CreateSecondaryButton("生成 HTTP 接口", () =>
+                    {
+                        var r = StellarNetCodeScaffolder.ScaffoldHttpEndpoint(epRoute.value, epName.value);
+                        SetBanner(r.Message, r.Success);
+                    }));
+                }
+                if (prof.EnablePersistence)
+                {
+                    hRow.Add(CreateSecondaryButton("生成 DB 实体与 CAS 仓储", () =>
+                    {
+                        var r = StellarNetCodeScaffolder.ScaffoldDbEntity(entName.value);
+                        SetBanner(r.Message, r.Success);
+                    }));
+                }
+                httpCard.Add(hRow);
+                _contentHost.Add(httpCard);
+            }
         }
 
         #endregion
@@ -1071,14 +1213,15 @@ namespace StellarNet.Lite.Editor.ControlCenter
             {
                 _mcpPageView = new StellarNetMcpPageView(SetBanner);
             }
-            var host = new VisualElement { style = { flexGrow = 1f } };
+            // 不设 flexGrow=1，让内容按自然高度撑开 ScrollView，彻底保证鼠标滚轮可上下顺畅滚动！
+            var host = new VisualElement();
             _contentHost.Add(host);
             _mcpPageView.Mount(host);
         }
 
         #endregion
 
-        #region ==================== 克制现代 UI 构建原语 ====================
+        #region ==================== 清晰高对比 UI 原语（全整数像素字号 >= 12px） ====================
 
         private void AddPageHeader(string title, string subtitle)
         {
@@ -1091,7 +1234,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             var s = new Label(subtitle);
             s.style.fontSize = 12f;
             s.style.color = TextSecondary;
-            s.style.marginTop = 2f;
+            s.style.marginTop = 3f;
             s.style.marginBottom = 16f;
             _contentHost.Add(s);
         }
@@ -1114,13 +1257,13 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 int idx = i;
                 bool active = idx == activeIdx;
                 var btn = new Button(() => onSelect(idx)) { text = labels[i] };
-                btn.style.height = 32f;
-                btn.style.paddingLeft = 12f;
-                btn.style.paddingRight = 12f;
+                btn.style.height = 34f;
+                btn.style.paddingLeft = 14f;
+                btn.style.paddingRight = 14f;
                 btn.style.marginRight = 4f;
                 btn.style.backgroundColor = Color.clear;
                 btn.style.color = active ? TextPrimary : TextSecondary;
-                btn.style.fontSize = 12f;
+                btn.style.fontSize = 13f;
                 btn.style.unityFontStyleAndWeight = active ? FontStyle.Bold : FontStyle.Normal;
                 btn.style.borderTopWidth = btn.style.borderLeftWidth = btn.style.borderRightWidth = 0f;
                 btn.style.borderBottomWidth = active ? 2f : 0f;
@@ -1141,12 +1284,12 @@ namespace StellarNet.Lite.Editor.ControlCenter
             card.style.paddingBottom = 14f;
             card.style.paddingLeft = 16f;
             card.style.paddingRight = 16f;
-            card.style.marginBottom = 12f;
+            card.style.marginBottom = 14f;
 
             if (!string.IsNullOrEmpty(title))
             {
                 var t = new Label(title);
-                t.style.fontSize = 13f;
+                t.style.fontSize = 14f;
                 t.style.unityFontStyleAndWeight = FontStyle.Bold;
                 t.style.color = TextPrimary;
                 t.style.marginBottom = 10f;
@@ -1176,9 +1319,9 @@ namespace StellarNet.Lite.Editor.ControlCenter
             SetBorder(tile, 1f, BorderHairline);
 
             var top = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
-            var dot = new VisualElement { style = { width = 6f, height = 6f, marginRight = 6f, backgroundColor = dotColor } };
-            SetRadius(dot, 3f);
-            var l = new Label(label) { style = { fontSize = 11f, color = TextSecondary } };
+            var dot = new VisualElement { style = { width = 7f, height = 7f, marginRight = 7f, backgroundColor = dotColor } };
+            SetRadius(dot, 4f);
+            var l = new Label(label) { style = { fontSize = 12f, color = TextSecondary } };
             top.Add(dot);
             top.Add(l);
             tile.Add(top);
@@ -1186,40 +1329,17 @@ namespace StellarNet.Lite.Editor.ControlCenter
             var v = new Label(value) { style = { fontSize = 16f, unityFontStyleAndWeight = FontStyle.Bold, color = TextPrimary, marginTop = 4f } };
             tile.Add(v);
 
-            var s = new Label(sub) { style = { fontSize = 10.5f, color = TextMuted, marginTop = 2f } };
+            var s = new Label(sub) { style = { fontSize = 12f, color = TextMuted, marginTop = 3f, whiteSpace = WhiteSpace.Normal } };
             tile.Add(s);
             return tile;
         }
 
-        private static void AddPresetCard(VisualElement parent, string title, string desc, bool selected, Action onClick)
-        {
-            var btn = new Button(onClick);
-            btn.style.flexGrow = 1f;
-            btn.style.minWidth = 170f;
-            btn.style.marginRight = 8f;
-            btn.style.marginBottom = 6f;
-            btn.style.paddingTop = 10f;
-            btn.style.paddingBottom = 10f;
-            btn.style.paddingLeft = 12f;
-            btn.style.paddingRight = 12f;
-            btn.style.alignItems = Align.FlexStart;
-            btn.style.backgroundColor = selected ? new Color(0.145f, 0.388f, 0.922f, 0.14f) : BgInset;
-            SetRadius(btn, 6f);
-            SetBorder(btn, 1f, selected ? BrandPrimary : BorderHairline);
-
-            var t = new Label(title) { style = { fontSize = 12f, unityFontStyleAndWeight = FontStyle.Bold, color = TextPrimary } };
-            var d = new Label(desc) { style = { fontSize = 10.5f, color = TextSecondary, whiteSpace = WhiteSpace.Normal, marginTop = 3f } };
-            btn.Add(t);
-            btn.Add(d);
-            parent.Add(btn);
-        }
-
         private static void AddStatusLine(VisualElement parent, bool ok, string text)
         {
-            var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, marginBottom = 4f } };
-            var dot = new VisualElement { style = { width = 6f, height = 6f, marginRight = 8f, backgroundColor = ok ? SemanticOk : SemanticWarn } };
-            SetRadius(dot, 3f);
-            var lbl = new Label(text) { style = { fontSize = 11.5f, color = ok ? TextSecondary : TextPrimary, whiteSpace = WhiteSpace.Normal } };
+            var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, marginBottom = 5f } };
+            var dot = new VisualElement { style = { width = 7f, height = 7f, marginRight = 8f, backgroundColor = ok ? SemanticOk : SemanticWarn } };
+            SetRadius(dot, 4f);
+            var lbl = new Label(text) { style = { fontSize = 12f, color = ok ? TextSecondary : TextPrimary, whiteSpace = WhiteSpace.Normal } };
             row.Add(dot);
             row.Add(lbl);
             parent.Add(row);
@@ -1232,31 +1352,30 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 style =
                 {
                     backgroundColor = BgInset,
-                    paddingTop = 9f,
-                    paddingBottom = 9f,
-                    paddingLeft = 11f,
-                    paddingRight = 11f
+                    paddingTop = 10f,
+                    paddingBottom = 10f,
+                    paddingLeft = 12f,
+                    paddingRight = 12f
                 }
             };
             SetRadius(box, 5f);
             SetBorder(box, 1f, BorderHairline);
-            var lbl = new Label(text) { style = { fontSize = 11f, color = new Color(0.82f, 0.86f, 0.92f), whiteSpace = WhiteSpace.Normal } };
+            var lbl = new Label(text) { style = { fontSize = 12f, color = TextPrimary, whiteSpace = WhiteSpace.Normal } };
             box.Add(lbl);
             return box;
         }
 
         private static VisualElement CreateRow(float marginTop = 0f)
         {
-            var r = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap, marginTop = marginTop } };
-            return r;
+            return new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap, marginTop = marginTop } };
         }
 
         private static Button CreatePrimaryButton(string text, Action onClick, float height = 30f)
         {
             var btn = new Button(onClick) { text = text };
             btn.style.height = height;
-            btn.style.paddingLeft = 13f;
-            btn.style.paddingRight = 13f;
+            btn.style.paddingLeft = 14f;
+            btn.style.paddingRight = 14f;
             btn.style.marginRight = 8f;
             btn.style.marginBottom = 4f;
             btn.style.backgroundColor = BrandPrimary;
@@ -1287,7 +1406,8 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private static void AddConfigToggle(VisualElement parent, string label, bool val, Action<bool> onChanged)
         {
             var t = new Toggle(label) { value = val };
-            t.style.marginBottom = 3f;
+            t.style.fontSize = 12f;
+            t.style.marginBottom = 4f;
             t.RegisterValueChangedCallback(e => onChanged(e.newValue));
             parent.Add(t);
         }
@@ -1295,6 +1415,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private static void AddTextField(VisualElement parent, string label, string val, Action<string> onChanged)
         {
             var f = new TextField(label) { value = val ?? string.Empty };
+            f.style.fontSize = 12f;
             f.RegisterValueChangedCallback(e => onChanged(e.newValue));
             parent.Add(f);
         }
@@ -1302,6 +1423,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private static void AddIntField(VisualElement parent, string label, int val, Action<int> onChanged)
         {
             var f = new IntegerField(label) { value = val };
+            f.style.fontSize = 12f;
             f.RegisterValueChangedCallback(e => onChanged(e.newValue));
             parent.Add(f);
         }
@@ -1321,7 +1443,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
         {
             if (_statusBannerLabel == null) return;
             _statusBannerLabel.text = msg;
-            _statusBannerLabel.style.color = ok ? TextSecondary : new Color(0.95f, 0.55f, 0.55f);
+            _statusBannerLabel.style.color = ok ? TextSecondary : new Color(0.98f, 0.58f, 0.58f);
         }
 
         #endregion

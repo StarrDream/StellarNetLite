@@ -9,7 +9,10 @@ using StellarNet.Lite.Lockstep.Shared.Math;
 using StellarNet.Lite.Lockstep.Shared.Physics;
 #endif
 using StellarNet.Lite.Server.Infrastructure;
+#if !STELLARNET_NO_PERSISTENCE
 using StellarNet.Lite.Server.Persistence;
+using StellarNet.ServerHost.Samples.Database;
+#endif
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Shared.Security;
@@ -20,23 +23,21 @@ using StellarNet.Lite.StateSync.Shared;
 using StellarNet.Lite.Transports.KCP;
 using StellarNet.Lite.Transports.TCP;
 using StellarNet.ServerHost.Infrastructure;
-using StellarNet.ServerHost.Samples.Database;
-#if !STELLARNET_NO_HTTP_DEMO
+#if !STELLARNET_NO_HTTP_DEMO && !STELLARNET_NO_PERSISTENCE
 using StellarNet.ServerHost.Samples.Http;
 #endif
 #if !STELLARNET_NO_STATESYNC_DEMO
 using StellarNet.ServerHost.Samples.Hybrid;
 #endif
-#if !STELLARNET_NO_LOCKSTEP_DEMO
+#if !STELLARNET_NO_LOCKSTEP_DEMO && !STELLARNET_NO_PERSISTENCE
 using StellarNet.ServerHost.Samples.Lockstep;
 #endif
 
 namespace StellarNet.ServerHost
 {
     /// <summary>
-    /// StellarNet Lite 2.0 纯 C# (.NET 8) 独立控制台服务端。
-    /// 启动时自动读取 Config/server_profile.json、netconfig.json 与 database_config.json 作为单一配置源，
-    /// 并支持按配置物理裁剪导出（如纯帧同步服务端不包含状态同步/HTTP/Demo 源码）及控制台一键 `hotfix` 零断线热更新。
+    /// StellarNet Lite 2.0 插件化纯 C# (.NET 8) 独立控制台服务端。
+    /// 仅加载与编译项目实际启用的插件模块，未安装插件在代码、依赖、启动横幅和控制台命令中均零残留。
     /// </summary>
     public static class Program
     {
@@ -88,7 +89,6 @@ namespace StellarNet.ServerHost
                 streamingAssetsPath: configDir,
                 persistentDataPath: dataDir));
 
-            // 1. 加载网络配置（支持文件监听原子热更新）
             string netConfigPath = Path.Combine(configDir, "netconfig.json");
             using var configStore = new HotReloadableConfigStore<NetConfig>(
                 netConfigPath,
@@ -102,11 +102,18 @@ namespace StellarNet.ServerHost
                 },
                 enableFileWatch: true);
 
-            // 2. 加载数据库配置并连接（支持 InMemory JSON / MySQL / MongoDB）
+#if !STELLARNET_NO_PERSISTENCE
             DatabaseConfig dbConfig = LoadDatabaseConfig(configDir, dbOverride, dataDir);
             using DatabaseDemoService dbService = DatabaseDemoService.ConnectAsync(dbConfig).GetAwaiter().GetResult();
+            string dbProviderName = dbService.Provider.ProviderName;
+            Func<int> flushPendingDb = () => dbService.FlushAllPendingAsync().GetAwaiter().GetResult();
+            Func<int> getPendingDirty = () => dbService.SafeStore.PendingDirtyCount;
+#else
+            string dbProviderName = string.Empty;
+            Func<int> flushPendingDb = () => 0;
+            Func<int> getPendingDirty = () => 0;
+#endif
 
-            // 3. 按配置启动 Core 主服 (StellarNetServerContext + ALC 热更)
             NetConfig activeConfig = configStore.Current;
             if (corePortOverride.HasValue) activeConfig.Port = (ushort)corePortOverride.Value;
 
@@ -124,7 +131,6 @@ namespace StellarNet.ServerHost
                     ownsTransport: true);
 
                 hotfixManager = new HotfixManager(serverContext);
-
                 configStore.OnReloaded += (newConfig, version) =>
                 {
                     NetLogger.LogInfo("ServerHost", $"检测到配置热更 v{version}: TickRate={newConfig.TickRate}, MaxConnections={newConfig.MaxConnections}");
@@ -132,9 +138,7 @@ namespace StellarNet.ServerHost
 
                 if (!GeneratedRegistryHub.TryGetMessageMetaMaps(out _, out _))
                 {
-                    GeneratedRegistryHub.RegisterMessageMeta(
-                        new Dictionary<Type, NetMessageMeta>(),
-                        new Dictionary<int, Type>());
+                    GeneratedRegistryHub.RegisterMessageMeta(new Dictionary<Type, NetMessageMeta>(), new Dictionary<int, Type>());
                 }
 
                 serverContext.Start();
@@ -150,7 +154,6 @@ namespace StellarNet.ServerHost
                 }
             }
 
-            // 4. 可选内置示例服（精简业务导出时已物理裁剪，不占用编译和运行时资源）
             IDisposable httpDemoServer = null;
             IDisposable lockstepServer = null;
             IDisposable stateSyncServer = null;
@@ -158,7 +161,7 @@ namespace StellarNet.ServerHost
             Func<int> getStateSyncOnline = () => 0;
             Func<int> getStateSyncBots = () => 0;
 
-#if !STELLARNET_NO_HTTP_DEMO
+#if !STELLARNET_NO_HTTP_DEMO && !STELLARNET_NO_PERSISTENCE
             if (enableHttp)
             {
                 var hs = new HttpWeakNetDemoServer(dbService, httpPort, string.IsNullOrWhiteSpace(profile.HttpBindHost) ? "127.0.0.1" : profile.HttpBindHost);
@@ -167,7 +170,7 @@ namespace StellarNet.ServerHost
             }
 #endif
 
-#if !STELLARNET_NO_LOCKSTEP_DEMO
+#if !STELLARNET_NO_LOCKSTEP_DEMO && !STELLARNET_NO_PERSISTENCE
             if (enableLockstep)
             {
                 var ls = new LockstepArenaConsoleServer(dbService, (ushort)lockstepPort, useKcp);
@@ -188,11 +191,10 @@ namespace StellarNet.ServerHost
             }
 #endif
 
-            // 5. 绑定 Prometheus 指标与运维管理接口
             metrics.OnlinePlayersProvider = () => (serverContext?.App?.Sessions.Count ?? 0) + getStateSyncOnline() + getLockstepOnline();
             metrics.ActiveBotsProvider = getStateSyncBots;
             metrics.ActiveRoomsProvider = () => (serverContext?.App?.Rooms.Count ?? 0) + (lockstepServer != null ? 1 : 0) + (stateSyncServer != null ? 1 : 0);
-            metrics.PendingDirtyDbProvider = () => dbService.SafeStore.PendingDirtyCount;
+            metrics.PendingDirtyDbProvider = getPendingDirty;
 
             if (adminPort > 0 && profile.EnablePrometheusMetrics)
             {
@@ -211,33 +213,46 @@ namespace StellarNet.ServerHost
             Console.CancelKeyPress += (_, e) =>
             {
                 e.Cancel = true;
-                NetLogger.LogInfo("ServerHost", "收到 SIGINT 信号，进入优雅停服流程（拒绝新流量 -> 脏数据落库）...");
+                NetLogger.LogInfo("ServerHost", "收到 SIGINT 信号，进入优雅停服流程...");
                 metrics.BeginDraining();
                 exitSignal.Set();
             };
             AppDomain.CurrentDomain.ProcessExit += (_, _) =>
             {
                 metrics.BeginDraining();
-                try { dbService.FlushAllPendingAsync().GetAwaiter().GetResult(); } catch { }
+                try { flushPendingDb(); } catch { }
             };
 
-            string activeProfileLabel = hasServicesOverride ? servicesArg : profile.Preset.ToString();
+            string installedPlugins = string.Join(" + ", profile.GetEnabledPluginNames());
             PrintBanner(
                 transportName,
-                activeProfileLabel,
+                installedPlugins,
                 enableCore ? activeConfig.Port : (ushort)0,
                 lockstepServer != null ? lockstepPort : 0,
                 stateSyncServer != null ? hybridPort : 0,
                 httpDemoServer != null ? httpPort : 0,
                 adminServer != null ? adminPort : 0,
-                dbService.Provider.ProviderName,
+                dbProviderName,
                 hotfixDir);
 
             try
             {
                 if (!Console.IsInputRedirected)
                 {
-                    RunInteractiveConsole(serverContext, hotfixManager, configStore, dbService, hotfixDir, getLockstepOnline, getStateSyncOnline, exitSignal);
+                    RunInteractiveConsole(
+                        serverContext,
+                        hotfixManager,
+                        configStore,
+                        dbProviderName,
+#if !STELLARNET_NO_PERSISTENCE
+                        () => dbService.RunInteractiveWalkthroughAsync().GetAwaiter().GetResult(),
+#else
+                        null,
+#endif
+                        hotfixDir,
+                        getLockstepOnline,
+                        getStateSyncOnline,
+                        exitSignal);
                 }
                 else
                 {
@@ -247,11 +262,10 @@ namespace StellarNet.ServerHost
             finally
             {
                 metrics.BeginDraining();
-                NetLogger.LogInfo("ServerHost", "正在优雅关闭纯 C# 控制台服务端并同步落盘所有 Write-Behind 脏数据...");
                 try
                 {
-                    int flushed = dbService.FlushAllPendingAsync().GetAwaiter().GetResult();
-                    NetLogger.LogInfo("ServerHost", $"优雅停服落库完成: FlushedEntities={flushed}");
+                    int flushed = flushPendingDb();
+                    if (flushed > 0) NetLogger.LogInfo("ServerHost", $"优雅停服落库完成: FlushedEntities={flushed}");
                 }
                 catch (Exception ex)
                 {
@@ -312,7 +326,7 @@ namespace StellarNet.ServerHost
                 totalVisibleMatches += visible.Count;
             }
             sw.Stop();
-            Console.WriteLine($"[AOI 压测]          500 实体 x 500 Tick = {sw.ElapsedMilliseconds}ms ({sw.Elapsed.TotalMilliseconds / ticks:F3} ms/tick, avgVisible={totalVisibleMatches / (double)ticks:F1})");
+            Console.WriteLine($"[StateSync AOI]     500 实体 x 500 Tick = {sw.ElapsedMilliseconds}ms ({sw.Elapsed.TotalMilliseconds / ticks:F3} ms/tick, avgVisible={totalVisibleMatches / (double)ticks:F1})");
 #endif
 
 #if !STELLARNET_NO_LOCKSTEP
@@ -332,7 +346,7 @@ namespace StellarNet.ServerHost
             for (int t = 0; t < 500; t++) world.Step(dt);
             ulong hash = world.ComputeStateHash();
             sw.Stop();
-            Console.WriteLine($"[Fix64 物理]        100 刚体 x 500 帧   = {sw.ElapsedMilliseconds}ms ({sw.Elapsed.TotalMilliseconds / 500:F3} ms/frame, StateHash=0x{hash:X16})");
+            Console.WriteLine($"[Lockstep Fix64]    100 刚体 x 500 帧   = {sw.ElapsedMilliseconds}ms ({sw.Elapsed.TotalMilliseconds / 500:F3} ms/frame, StateHash=0x{hash:X16})");
 #endif
 
             var cipher = new PacketCipher(PacketCipher.GenerateSessionKey());
@@ -344,7 +358,7 @@ namespace StellarNet.ServerHost
                 if (!cipher.TryDecrypt(enc, out _, out string err)) throw new Exception(err);
             }
             sw.Stop();
-            Console.WriteLine($"[安全加密吞吐]      10,000 次加解密     = {sw.ElapsedMilliseconds}ms ({10000.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} ops/sec)");
+            Console.WriteLine($"[Core PacketCipher] 10,000 次加解密     = {sw.ElapsedMilliseconds}ms ({10000.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} ops/sec)");
             Console.WriteLine($"[GC/内存基线]       ManagedHeap={GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB | Gen0={GC.CollectionCount(0)} Gen1={GC.CollectionCount(1)} Gen2={GC.CollectionCount(2)}");
             Console.WriteLine("===============================================================");
             return 0;
@@ -352,7 +366,7 @@ namespace StellarNet.ServerHost
 
         private static void PrintBanner(
             string transport,
-            string profileLabel,
+            string pluginsLabel,
             ushort corePort,
             int lockstepPort,
             int stateSyncPort,
@@ -362,13 +376,14 @@ namespace StellarNet.ServerHost
             string hotfixDir)
         {
             Console.WriteLine("======================================================================");
-            Console.WriteLine($"  StellarNet Lite 2.0 — Pure C# Console Server (Profile: {profileLabel})");
+            Console.WriteLine($"  StellarNet Lite 2.0 — Modular .NET 8 Server");
+            Console.WriteLine($"  Plugins : {pluginsLabel}");
             Console.WriteLine("======================================================================");
-            Console.WriteLine($"  [Database]     Provider : {dbProvider}");
+            if (!string.IsNullOrEmpty(dbProvider)) Console.WriteLine($"  [Persistence]  Provider : {dbProvider}");
             if (corePort > 0) Console.WriteLine($"  [Core Server]  {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{corePort}   (Business + ALC Hotfix)");
-            if (lockstepPort > 0) Console.WriteLine($"  [Lockstep]     {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepPort}   (3D Fix64 Arena)");
-            if (stateSyncPort > 0) Console.WriteLine($"  [StateSync]    {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{stateSyncPort}   (30Hz AOI + Velocity)");
-            if (httpPort > 0) Console.WriteLine($"  [HTTP WeakNet] HTTP     : http://127.0.0.1:{httpPort}/api/demo/*");
+            if (lockstepPort > 0) Console.WriteLine($"  [Lockstep]     {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepPort}");
+            if (stateSyncPort > 0) Console.WriteLine($"  [StateSync]    {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{stateSyncPort}");
+            if (httpPort > 0) Console.WriteLine($"  [HttpWeakNet]  HTTP     : http://127.0.0.1:{httpPort}/api/demo/*");
             if (adminPort > 0) Console.WriteLine($"  [Ops/Metrics]  HTTP     : http://127.0.0.1:{adminPort}/metrics  (/healthz, /readyz)");
             Console.WriteLine($"  [Hotfix Dir]   Path     : {hotfixDir}");
             Console.WriteLine("----------------------------------------------------------------------");
@@ -378,21 +393,16 @@ namespace StellarNet.ServerHost
 
         private static string ResolveConfigDir(string explicitDir)
         {
-            if (!string.IsNullOrWhiteSpace(explicitDir) && Directory.Exists(explicitDir))
-            {
-                return explicitDir;
-            }
-
+            if (!string.IsNullOrWhiteSpace(explicitDir) && Directory.Exists(explicitDir)) return explicitDir;
             string baseCfg = Path.Combine(AppContext.BaseDirectory, "Config");
             if (Directory.Exists(baseCfg)) return baseCfg;
-
             string devCfg = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Config"));
             if (Directory.Exists(devCfg)) return devCfg;
-
             Directory.CreateDirectory(baseCfg);
             return baseCfg;
         }
 
+#if !STELLARNET_NO_PERSISTENCE
         private static DatabaseConfig LoadDatabaseConfig(string configDir, string dbOverride, string dataDir)
         {
             string fileName = dbOverride switch
@@ -421,6 +431,7 @@ namespace StellarNet.ServerHost
 
             return cfg;
         }
+#endif
 
         private static INetworkTransport CreateTransport(bool useKcp)
         {
@@ -440,7 +451,8 @@ namespace StellarNet.ServerHost
             StellarNetServerContext serverContext,
             HotfixManager hotfixManager,
             HotReloadableConfigStore<NetConfig> configStore,
-            DatabaseDemoService dbService,
+            string dbProviderName,
+            Action runDbDemo,
             string hotfixDir,
             Func<int> getLockstepOnline,
             Func<int> getStateSyncOnline,
@@ -464,41 +476,32 @@ namespace StellarNet.ServerHost
                 if (trimmed.Equals("help", StringComparison.OrdinalIgnoreCase))
                 {
                     Console.WriteLine("Commands:");
-                    Console.WriteLine("  status           - 查看全部服务在线人数、数据库与热更状态");
-                    Console.WriteLine("  hotfix           - 自动加载 Hotfix/ 目录下最新编译的热更 DLL（零断线）");
-                    Console.WriteLine("  hotfix list      - 列出 Hotfix/ 目录中的所有热更 DLL 及时间戳");
-                    Console.WriteLine("  hotfix <dllPath> - 零断线热更新指定路径的业务 DLL");
+                    Console.WriteLine("  status           - 查看当前已启用插件的在线与热更状态");
+                    Console.WriteLine("  hotfix           - 自动加载 Hotfix/ 目录最新编译的热更 DLL（零断线）");
+                    Console.WriteLine("  hotfix list      - 列出 Hotfix/ 目录中的所有热更 DLL");
+                    Console.WriteLine("  hotfix <dllPath> - 零断线热更新指定路径 DLL");
                     Console.WriteLine("  reload-config    - 热重载 netconfig.json");
-                    Console.WriteLine("  db-demo          - 运行数据库 CRUD + CAS 乐观锁 + 脏落盘演示");
-                    Console.WriteLine("  leaderboard      - 打印当前数据库中的实时玩家排行榜");
+                    if (runDbDemo != null) Console.WriteLine("  db-demo          - 运行数据库 CRUD + CAS 乐观锁演示");
                     Console.WriteLine("  gc               - 触发 Full GC 检验热更旧域卸载");
-                    Console.WriteLine("  quit             - 优雅落盘并退出");
+                    Console.WriteLine("  quit             - 优雅停服并退出");
                     continue;
                 }
 
                 if (trimmed.Equals("status", StringComparison.OrdinalIgnoreCase))
                 {
-                    int coreSessions = serverContext != null ? serverContext.App.Sessions.Count : 0;
-                    string hfVer = hotfixManager != null ? $"{hotfixManager.CurrentVersion} (Gen={hotfixManager.CurrentGeneration})" : "disabled";
-                    Console.WriteLine($"Core={coreSessions}, Lockstep={getLockstepOnline()}, StateSync={getStateSyncOnline()}, DB={dbService.Provider.ProviderName}, Hotfix={hfVer}");
+                    var parts = new List<string>();
+                    if (serverContext != null) parts.Add($"Core={serverContext.App.Sessions.Count}");
+                    if (getLockstepOnline() > 0) parts.Add($"Lockstep={getLockstepOnline()}");
+                    if (getStateSyncOnline() > 0) parts.Add($"StateSync={getStateSyncOnline()}");
+                    if (!string.IsNullOrEmpty(dbProviderName)) parts.Add($"DB={dbProviderName}");
+                    if (hotfixManager != null) parts.Add($"Hotfix={hotfixManager.CurrentVersion}(Gen={hotfixManager.CurrentGeneration})");
+                    Console.WriteLine(string.Join(", ", parts));
                     continue;
                 }
 
-                if (trimmed.Equals("db-demo", StringComparison.OrdinalIgnoreCase))
+                if (trimmed.Equals("db-demo", StringComparison.OrdinalIgnoreCase) && runDbDemo != null)
                 {
-                    dbService.RunInteractiveWalkthroughAsync().GetAwaiter().GetResult();
-                    continue;
-                }
-
-                if (trimmed.Equals("leaderboard", StringComparison.OrdinalIgnoreCase))
-                {
-                    var top = dbService.GetLeaderboardAsync(10).GetAwaiter().GetResult();
-                    Console.WriteLine($"--- 实时排行榜 (共 {top.Count} 名玩家) ---");
-                    for (int i = 0; i < top.Count; i++)
-                    {
-                        var p = top[i];
-                        Console.WriteLine($"  #{i + 1} {p.Id,-16} Gold={p.Gold,-6} Wins={p.Wins,-3} Skin={p.EquippedSkin,-8} v{p.Version}");
-                    }
+                    runDbDemo();
                     continue;
                 }
 
@@ -511,18 +514,9 @@ namespace StellarNet.ServerHost
 
                 if (trimmed.Equals("hotfix list", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!Directory.Exists(hotfixDir))
-                    {
-                        Console.WriteLine($"Hotfix 目录不存在: {hotfixDir}");
-                        continue;
-                    }
+                    if (!Directory.Exists(hotfixDir)) { Console.WriteLine($"Hotfix 目录不存在: {hotfixDir}"); continue; }
                     var files = Directory.GetFiles(hotfixDir, "*.dll").OrderByDescending(File.GetLastWriteTimeUtc).ToList();
-                    if (files.Count == 0)
-                    {
-                        Console.WriteLine($"Hotfix 目录为空 ({hotfixDir})，请先在 Unity 中编译热更 DLL。");
-                        continue;
-                    }
-                    Console.WriteLine($"--- 可用热更 DLL ({hotfixDir}) ---");
+                    if (files.Count == 0) { Console.WriteLine($"Hotfix 目录为空 ({hotfixDir})"); continue; }
                     foreach (string f in files)
                     {
                         var fi = new FileInfo(f);
@@ -534,12 +528,7 @@ namespace StellarNet.ServerHost
                 if (trimmed.Equals("hotfix", StringComparison.OrdinalIgnoreCase) ||
                     trimmed.StartsWith("hotfix ", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (hotfixManager == null)
-                    {
-                        Console.WriteLine("Core Hotfix 模块未启用，请在配置中心启用 Core + Hotfix 后重新导出。");
-                        continue;
-                    }
-
+                    if (hotfixManager == null) { Console.WriteLine("Core Hotfix 未启用。"); continue; }
                     string dllPath = trimmed.Equals("hotfix", StringComparison.OrdinalIgnoreCase)
                         ? ResolveLatestHotfixDll(hotfixDir, Path.Combine(hotfixDir, "StellarNet.ServerHotfix.dll"))
                         : trimmed.Substring("hotfix ".Length).Trim().Trim('"');

@@ -113,7 +113,7 @@ namespace StellarNet.Lite.Editor
                     : "dotnet \"$(dirname \"$0\")/StellarNet.ServerHost.dll\" --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\"";
                 File.WriteAllText(startSh, $"#!/usr/bin/env sh\nset -e\n{shCmd}\n", new System.Text.UTF8Encoding(false));
 
-                message = $"构建成功 ({prof.Preset} · {rid} · {tr.ToUpperInvariant()} · 扩展[{string.Join(",", exp.IncludedExtensions)}]): {publishDir}";
+                message = $"构建成功 ({rid} · {tr.ToUpperInvariant()} · 插件[{string.Join("+", prof.GetEnabledPluginNames())}]): {publishDir}";
                 Debug.Log("[StellarNetSampleBuilder] " + message);
                 return true;
             }

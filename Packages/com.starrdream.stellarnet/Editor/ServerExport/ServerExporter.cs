@@ -190,7 +190,7 @@ namespace StellarNet.Lite.Editor.ServerExport
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Server"), Path.Combine(destRuntime, "Server"));
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Transports"), Path.Combine(destRuntime, "Transports"));
 
-                // 2. 按配置物理裁剪拷贝选中的 Extensions（只导出需要的扩展！）
+                // 2. 按插件清单物理拷贝选中的扩展（未启用插件彻底不导出、不编译）
                 string destExt = Path.Combine(destRoot, "Extensions");
                 var includedExtensions = new List<string>();
                 void CopyIfEnabled(bool enabled, string extName)
@@ -203,23 +203,30 @@ namespace StellarNet.Lite.Editor.ServerExport
                 CopyIfEnabled(profile.EnableLockstep, "Lockstep");
                 CopyIfEnabled(profile.EnableStateSync, "StateSync");
                 CopyIfEnabled(profile.EnableHttpWeakNet, "HttpWeakNet");
-                CopyIfEnabled(profile.EnableDefaultGameFlow, "DefaultGameFlow");
-                CopyIfEnabled(profile.EnableRoomFlow, "RoomFlow");
+                CopyIfEnabled(profile.EnableRoomLobby, "DefaultGameFlow");
+                CopyIfEnabled(profile.EnableRoomLobby, "RoomFlow");
+                CopyIfEnabled(profile.EnableRoomLobby, "NetworkMonitoring");
                 CopyIfEnabled(profile.EnableObjectSync, "ObjectSync");
                 CopyIfEnabled(profile.EnableReplay, "Replay");
-                CopyIfEnabled(profile.EnableNetworkMonitoring, "NetworkMonitoring");
 
-                // 3. 拷贝 ServerHost 框架（按 IncludeDemoServers 物理裁剪 Samples 目录）
+                // 3. 拷贝 ServerHost 框架（按启用插件与 Demo 开关物理裁剪 Samples 目录）
                 CopyServerHostPruned(Path.Combine(templateRoot, "ServerHost"), Path.Combine(destRoot, "ServerHost"), profile);
                 CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHotfix"), Path.Combine(destRoot, "ServerHotfix"));
 
-                // 4. 拷贝数据库驱动（按 DatabaseConfig 裁剪未使用的 MySQL / MongoDB 源码）
-                CopyPersistenceProvidersPruned(Path.Combine(templateRoot, "PersistenceProviders"), Path.Combine(destRoot, "PersistenceProviders"), dbConfig.Provider);
+                // 4. 按 Persistence 插件与数据库驱动物理裁剪数据库源码
+                if (profile.EnablePersistence)
+                {
+                    CopyPersistenceProvidersPruned(Path.Combine(templateRoot, "PersistenceProviders"), Path.Combine(destRoot, "PersistenceProviders"), dbConfig.Provider);
+                }
+                else
+                {
+                    TryDeleteDir(Path.Combine(destRoot, "PersistenceProviders"));
+                }
 
                 string dockerSrc = Path.Combine(templateRoot, "Dockerfile");
                 if (File.Exists(dockerSrc)) File.Copy(dockerSrc, Path.Combine(destRoot, "Dockerfile"), true);
 
-                // 5. 动态生成精准裁剪后的 StellarNet.ServerHost.csproj（只包含选中扩展与数据库 NuGet！）
+                // 5. 动态生成精准裁剪后的 StellarNet.ServerHost.csproj（只包含选中插件与对应 NuGet！）
                 WritePrunedServerHostCsproj(Path.Combine(destRoot, "ServerHost", "StellarNet.ServerHost.csproj"), profile, dbConfig.Provider, includedExtensions);
 
                 string exportedHotfixCsproj = Path.Combine(destRoot, "ServerHotfix", "StellarNet.ServerHotfix.csproj");
@@ -287,8 +294,8 @@ namespace StellarNet.Lite.Editor.ServerExport
                 string runSh = "#!/usr/bin/env sh\nset -e\ndotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --config-dir Config \"$@\"\n";
                 File.WriteAllText(Path.Combine(destRoot, "run-server.sh"), runSh, new UTF8Encoding(false));
 
-                string extSummary = includedExtensions.Count > 0 ? string.Join(", ", includedExtensions) : "CoreOnly";
-                string summary = $"已按配置 ({profile.Preset}) 导出至 {destRoot} | 扩展: [{extSummary}] | DB: {dbConfig.Provider} | 业务源码: {exportedBiz} | 注册表: {exportedGen}";
+                string pluginSummary = string.Join(" + ", profile.GetEnabledPluginNames());
+                string summary = $"导出完成: {destRoot} | 插件: [{pluginSummary}] | 业务源码: {exportedBiz} | 注册表: {exportedGen}";
                 NetLogger.LogInfo("ServerExporter", summary);
                 return new ServerExportResult
                 {
@@ -448,11 +455,82 @@ namespace StellarNet.Lite.Editor.ServerExport
 
         #region ==================== 物理裁剪辅助实现 ====================
 
+        /// <summary>
+        /// 自动扫描当前 Unity 工程中的业务 C# 代码（排除 Samples、Editor 与生成目录），自动识别项目实际使用到的框架插件。
+        /// </summary>
+        public static bool AutoDetectUsedPluginsFromProject(ServerProfileConfig target, out string report)
+        {
+            if (target == null)
+            {
+                report = "配置对象为空";
+                return false;
+            }
+
+            bool useLockstep = false;
+            bool useStateSync = false;
+            bool useHttp = false;
+            bool useRoomLobby = false;
+            bool useObjectSync = false;
+            bool useReplay = false;
+            bool usePersistence = false;
+            int scannedFiles = 0;
+
+            string assetsDir = Application.dataPath;
+            if (Directory.Exists(assetsDir))
+            {
+                foreach (string file in Directory.GetFiles(assetsDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    string norm = file.Replace('\\', '/');
+                    if (norm.IndexOf("/Samples/", StringComparison.OrdinalIgnoreCase) >= 0
+                        || norm.IndexOf("/Editor/", StringComparison.OrdinalIgnoreCase) >= 0
+                        || norm.IndexOf("/StellarNetLiteGenerated/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        continue;
+                    }
+
+                    scannedFiles++;
+                    string text;
+                    try { text = File.ReadAllText(file, Encoding.UTF8); }
+                    catch { continue; }
+
+                    if (text.Contains("StellarNet.Lite.Lockstep") || text.Contains("Fix64") || text.Contains("ILockstepSimulation")) useLockstep = true;
+                    if (text.Contains("StellarNet.Lite.StateSync") || text.Contains("SpatialGridAoi") || text.Contains("StateQuantizer")) useStateSync = true;
+                    if (text.Contains("StellarNet.Lite.HttpWeakNet") || text.Contains("[HttpRoute")) useHttp = true;
+                    if (text.Contains("ServerRoomSettingsComponent") || text.Contains("ServerLobbyModule") || text.Contains("C2S_CreateRoom")) useRoomLobby = true;
+                    if (text.Contains("ServerObjectSyncComponent") || text.Contains("StellarNet.Lite.Shared.ObjectSync")) useObjectSync = true;
+                    if (text.Contains("ServerReplayModule") || text.Contains("ServerReplayStorage") || text.Contains("ReplayRoomRecordingService")) useReplay = true;
+                    if (text.Contains("StellarNet.Lite.Server.Persistence") || text.Contains("IEntityDocument") || text.Contains("IRepository<")) usePersistence = true;
+                }
+            }
+
+            if (scannedFiles == 0)
+            {
+                report = "未在 Assets/ 中发现业务脚本（已自动排除 Samples 与 Editor），保持当前插件勾选不变。";
+                return false;
+            }
+
+            bool anyDetected = useLockstep || useStateSync || useHttp || useRoomLobby || useObjectSync || useReplay || usePersistence;
+            if (!anyDetected)
+            {
+                report = $"已扫描 {scannedFiles} 个业务脚本，未检测到特定扩展引用，保留 Core 底座及当前勾选。";
+                return false;
+            }
+
+            target.EnableLockstep = useLockstep;
+            target.EnableStateSync = useStateSync;
+            target.EnableHttpWeakNet = useHttp;
+            target.EnableRoomLobby = useRoomLobby;
+            target.EnableObjectSync = useObjectSync;
+            target.EnableReplay = useReplay;
+            target.EnablePersistence = usePersistence;
+            report = $"已扫描 {scannedFiles} 个业务脚本，自动匹配所需插件: {string.Join(" + ", target.GetEnabledPluginNames())}";
+            return true;
+        }
+
         private static void CopyServerHostPruned(string srcHostDir, string destHostDir, ServerProfileConfig profile)
         {
             Directory.CreateDirectory(destHostDir);
 
-            // 根目录文件
             foreach (string file in Directory.GetFiles(srcHostDir))
             {
                 string ext = Path.GetExtension(file);
@@ -460,17 +538,18 @@ namespace StellarNet.Lite.Editor.ServerExport
                 File.Copy(file, Path.Combine(destHostDir, Path.GetFileName(file)), true);
             }
 
-            // Infrastructure & Deploy
             CopyDirectoryFiltered(Path.Combine(srcHostDir, "Infrastructure"), Path.Combine(destHostDir, "Infrastructure"));
             CopyDirectoryFiltered(Path.Combine(srcHostDir, "Deploy"), Path.Combine(destHostDir, "Deploy"));
 
-            // Samples/Database 保留作为 DatabaseDemoService 连接基座；其余 Demo 仅在 IncludeDemoServers=true 且对应模式启用时拷贝
-            CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Database"), Path.Combine(destHostDir, "Samples", "Database"));
+            if (profile.EnablePersistence)
+            {
+                CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Database"), Path.Combine(destHostDir, "Samples", "Database"));
+            }
             if (profile.IncludeDemoServers)
             {
-                if (profile.EnableLockstep) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Lockstep"), Path.Combine(destHostDir, "Samples", "Lockstep"));
+                if (profile.EnableLockstep && profile.EnablePersistence) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Lockstep"), Path.Combine(destHostDir, "Samples", "Lockstep"));
                 if (profile.EnableStateSync) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Hybrid"), Path.Combine(destHostDir, "Samples", "Hybrid"));
-                if (profile.EnableHttpWeakNet) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Http"), Path.Combine(destHostDir, "Samples", "Http"));
+                if (profile.EnableHttpWeakNet && profile.EnablePersistence) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Http"), Path.Combine(destHostDir, "Samples", "Http"));
             }
         }
 
@@ -496,11 +575,12 @@ namespace StellarNet.Lite.Editor.ServerExport
             var defines = new List<string> { "STELLARNET_SERVER_ONLY" };
             if (!profile.EnableLockstep) defines.Add("STELLARNET_NO_LOCKSTEP");
             if (!profile.EnableStateSync) defines.Add("STELLARNET_NO_STATESYNC");
-            if (!profile.IncludeDemoServers || !profile.EnableLockstep) defines.Add("STELLARNET_NO_LOCKSTEP_DEMO");
+            if (!profile.EnablePersistence) defines.Add("STELLARNET_NO_PERSISTENCE");
+            if (!profile.IncludeDemoServers || !profile.EnableLockstep || !profile.EnablePersistence) defines.Add("STELLARNET_NO_LOCKSTEP_DEMO");
             if (!profile.IncludeDemoServers || !profile.EnableStateSync) defines.Add("STELLARNET_NO_STATESYNC_DEMO");
-            if (!profile.IncludeDemoServers || !profile.EnableHttpWeakNet) defines.Add("STELLARNET_NO_HTTP_DEMO");
-            if (dbProvider != DatabaseProviderType.MySql) defines.Add("STELLARNET_NO_MYSQL");
-            if (dbProvider != DatabaseProviderType.MongoDb) defines.Add("STELLARNET_NO_MONGODB");
+            if (!profile.IncludeDemoServers || !profile.EnableHttpWeakNet || !profile.EnablePersistence) defines.Add("STELLARNET_NO_HTTP_DEMO");
+            if (!profile.EnablePersistence || dbProvider != DatabaseProviderType.MySql) defines.Add("STELLARNET_NO_MYSQL");
+            if (!profile.EnablePersistence || dbProvider != DatabaseProviderType.MongoDb) defines.Add("STELLARNET_NO_MONGODB");
 
             var sb = new StringBuilder(1024);
             sb.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
@@ -517,11 +597,11 @@ namespace StellarNet.Lite.Editor.ServerExport
             sb.AppendLine();
             sb.AppendLine("  <ItemGroup>");
             sb.AppendLine("    <PackageReference Include=\"Newtonsoft.Json\" Version=\"13.0.3\" />");
-            if (dbProvider == DatabaseProviderType.MySql)
+            if (profile.EnablePersistence && dbProvider == DatabaseProviderType.MySql)
             {
                 sb.AppendLine("    <PackageReference Include=\"MySqlConnector\" Version=\"2.5.0\" />");
             }
-            if (dbProvider == DatabaseProviderType.MongoDb)
+            if (profile.EnablePersistence && dbProvider == DatabaseProviderType.MongoDb)
             {
                 sb.AppendLine("    <PackageReference Include=\"MongoDB.Driver\" Version=\"2.30.0\" />");
             }
@@ -544,7 +624,10 @@ namespace StellarNet.Lite.Editor.ServerExport
                 sb.AppendLine($"    <Compile Include=\"..\\Extensions\\{ext}\\Shared\\**\\*.cs\" LinkBase=\"StellarNet\\Extensions\\{ext}\\Shared\" />");
                 sb.AppendLine($"    <Compile Include=\"..\\Extensions\\{ext}\\Server\\**\\*.cs\" LinkBase=\"StellarNet\\Extensions\\{ext}\\Server\" />");
             }
-            sb.AppendLine("    <Compile Include=\"..\\PersistenceProviders\\**\\*.cs\" LinkBase=\"PersistenceProviders\" />");
+            if (profile.EnablePersistence)
+            {
+                sb.AppendLine("    <Compile Include=\"..\\PersistenceProviders\\**\\*.cs\" LinkBase=\"PersistenceProviders\" />");
+            }
             sb.AppendLine("  </ItemGroup>");
             sb.AppendLine("</Project>");
 
@@ -593,7 +676,7 @@ namespace StellarNet.Lite.Editor.ServerExport
         {
             // 如果已裁剪了内置基础扩展（DefaultGameFlow / RoomFlow / ObjectSync / Replay / NetworkMonitoring），
             // 而当前生成的 Generated_Lite_* 引用了这些类型，则跳过引用缺失类型的分片以避免精简导出报错
-            bool hasAllLiteExtensions = profile.EnableDefaultGameFlow && profile.EnableRoomFlow && profile.EnableObjectSync && profile.EnableReplay && profile.EnableNetworkMonitoring;
+            bool hasAllLiteExtensions = profile.EnableRoomLobby && profile.EnableObjectSync && profile.EnableReplay;
 
             foreach (string file in Directory.GetFiles(srcDir, "*.cs"))
             {
