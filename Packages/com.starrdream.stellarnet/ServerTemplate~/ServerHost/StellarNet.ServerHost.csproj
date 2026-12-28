@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="MongoDB.Driver" Version="2.30.0" />
+    <PackageReference Include="MySqlConnector" Version="2.5.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
   </ItemGroup>
 
@@ -23,5 +25,6 @@
     <Compile Include="..\..\Runtime\Shared\**\*.cs" LinkBase="StellarNet\Shared" />
     <Compile Include="..\..\Runtime\Server\**\*.cs" LinkBase="StellarNet\Server" />
     <Compile Include="..\..\Runtime\Transports\**\*.cs" LinkBase="StellarNet\Transports" />
+    <Compile Include="..\PersistenceProviders\**\*.cs" LinkBase="PersistenceProviders" />
   </ItemGroup>
 </Project>

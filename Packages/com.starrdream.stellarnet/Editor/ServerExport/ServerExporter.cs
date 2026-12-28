@@ -83,9 +83,10 @@ namespace StellarNet.Lite.Editor.ServerExport
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Server"), Path.Combine(destRuntime, "Server"));
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Transports"), Path.Combine(destRuntime, "Transports"));
 
-                // 2. 拷贝 ServerHost、ServerHotfix、Dockerfile
+                // 2. 拷贝 ServerHost、ServerHotfix、PersistenceProviders、Dockerfile
                 CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHost"), Path.Combine(destRoot, "ServerHost"));
                 CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHotfix"), Path.Combine(destRoot, "ServerHotfix"));
+                CopyDirectoryFiltered(Path.Combine(templateRoot, "PersistenceProviders"), Path.Combine(destRoot, "PersistenceProviders"));
 
                 string dockerSrc = Path.Combine(templateRoot, "Dockerfile");
                 if (File.Exists(dockerSrc))

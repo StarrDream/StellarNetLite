@@ -1,0 +1,8 @@
+{
+  "Provider": 0,
+  "ConnectionString": "",
+  "DatabaseName": "stellarnet",
+  "LocalJsonDirectory": "Data/LocalDb",
+  "AutoFlushIntervalSeconds": 10,
+  "CommandTimeoutSeconds": 15
+}

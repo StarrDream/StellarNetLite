@@ -2,10 +2,12 @@ using System;
 using System.IO;
 using System.Threading;
 using StellarNet.Lite.Server.Infrastructure;
+using StellarNet.Lite.Server.Persistence;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Transports.KCP;
 using StellarNet.Lite.Transports.TCP;
+using StellarNet.ServerHost.Persistence;
 
 namespace StellarNet.ServerHost
 {
@@ -39,6 +41,12 @@ namespace StellarNet.ServerHost
                     return ConfigValidationResult.Ok();
                 },
                 enableFileWatch: true);
+
+            string dbConfigPath = Path.Combine(configDir, "database_config.json");
+            using var dbConfigStore = new HotReloadableConfigStore<DatabaseConfig>(dbConfigPath, initialConfig: new DatabaseConfig(), enableFileWatch: false);
+            using IDatabaseProvider dbProvider = DatabaseProviderFactory.Create(dbConfigStore.Current);
+            dbProvider.InitializeAsync().GetAwaiter().GetResult();
+            NetLogger.LogInfo("ServerHost", $"数据库提供者已初始化: Provider={dbProvider.ProviderName}");
 
             NetConfig activeConfig = configStore.Current;
             if (portOverride.HasValue)
