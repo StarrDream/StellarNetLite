@@ -2,6 +2,15 @@
 
 All notable changes to **StellarNet Lite** are documented in this file.
 
+## [2.0.5] - 2026-12-28
+
+### Fixed
+- **Auto-Discover All Pure-C# Business Scripts Under `Assets/` on Server Export**:
+  - Changed default `BusinessSourceDirs` from hardcoded sample subpaths to `"Assets"`, automatically discovering real project `Shared`/`Server` scripts anywhere under `Assets/` (such as `Assets/Game/Scripts/Server` and `Assets/Game/Scripts/Shared`) while safely filtering out `Client/`, `Editor/`, `Samples/`, `Plugins/`, and Unity-dependent scripts.
+  - Fixed `GameGenerated/` target placement so Host and Hotfix exports keep business code and generated binders in the same target project.
+  - Added automatic `PrunedServerAutoBootstrap.cs` (`[ModuleInitializer]`) generation for pruned plugin exports so custom business shards (`Generated_*_MessageMeta`, `Generated_*_RoomBinder`, `Generated_*_ModuleBinder`) compile and auto-register cleanly even when built-in `ObjectSync`/`Replay` plugins are disabled.
+- **Clean EditorWindow Header Logging**: Routed all verbose/multi-line operation and build logs strictly to Unity Console (`Debug.Log` / `Debug.LogError`) while keeping the Control Center top strip limited to a concise single-line status indicator.
+
 ## [2.0.4] - 2026-12-28
 
 ### Refactored & Fixed

@@ -26,8 +26,11 @@ namespace StellarNet.Lite.Editor.ServerExport
     [Serializable]
     public sealed class ServerExportOptions
     {
+        public const string DefaultAutoScanDirs = "Assets";
+        private const string LegacyDefaultDirs = "Assets/Scripts/StellarNet;Assets/Game/Shared;Assets/Game/Server";
+
         public string OutputDirectory = string.Empty;
-        public string BusinessSourceDirs = "Assets/Scripts/StellarNet;Assets/Game/Shared;Assets/Game/Server";
+        public string BusinessSourceDirs = DefaultAutoScanDirs;
         public bool IncludeGeneratedRegistries = true;
         public ServerBusinessTarget BusinessTarget = ServerBusinessTarget.Host;
         public string TargetRuntime = "portable"; // portable | win-x64 | linux-x64
@@ -37,10 +40,16 @@ namespace StellarNet.Lite.Editor.ServerExport
         public static ServerExportOptions LoadSaved()
         {
             string defaultOut = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ServerBuild"));
+            string savedDirs = EditorPrefs.GetString(PrefPrefix + "BizDirs", DefaultAutoScanDirs);
+            if (string.IsNullOrWhiteSpace(savedDirs) || string.Equals(savedDirs.Trim(), LegacyDefaultDirs, StringComparison.OrdinalIgnoreCase))
+            {
+                savedDirs = DefaultAutoScanDirs;
+            }
+
             return new ServerExportOptions
             {
                 OutputDirectory = EditorPrefs.GetString(PrefPrefix + "OutDir", defaultOut),
-                BusinessSourceDirs = EditorPrefs.GetString(PrefPrefix + "BizDirs", "Assets/Scripts/StellarNet;Assets/Game/Shared;Assets/Game/Server"),
+                BusinessSourceDirs = savedDirs,
                 IncludeGeneratedRegistries = EditorPrefs.GetBool(PrefPrefix + "IncludeGen", true),
                 BusinessTarget = (ServerBusinessTarget)EditorPrefs.GetInt(PrefPrefix + "BizTarget", (int)ServerBusinessTarget.Host),
                 TargetRuntime = EditorPrefs.GetString(PrefPrefix + "Runtime", "portable")
@@ -177,12 +186,13 @@ namespace StellarNet.Lite.Editor.ServerExport
                 string destRoot = Path.GetFullPath(options.OutputDirectory);
                 Directory.CreateDirectory(destRoot);
 
-                // 清理旧的裁剪目录，确保切换模式（如全栈 -> 仅帧同步）不残留多余源码
+                // 清理旧的裁剪目录，确保切换模式不残留多余源码
                 TryDeleteDir(Path.Combine(destRoot, "Extensions"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHost", "Samples"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHost", "GameBusiness"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHost", "GameGenerated"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHotfix", "GameBusiness"));
+                TryDeleteDir(Path.Combine(destRoot, "ServerHotfix", "GameGenerated"));
 
                 // 1. 拷贝纯 C# 运行时核心（Shared / Server / Transports）
                 string destRuntime = Path.Combine(destRoot, "Runtime");
@@ -242,34 +252,35 @@ namespace StellarNet.Lite.Editor.ServerExport
                     }
                 }
 
-                // 6. 拷贝当前 Unity 工程的纯 C# 业务代码
+                // 6. 拷贝当前 Unity 工程的纯 C# 业务代码（默认自动扫描 Assets 下所有纯 C# 服务端/共享脚本，跳过 Client/Editor/Samples）
                 string businessRootName = options.BusinessTarget == ServerBusinessTarget.Hotfix ? "ServerHotfix" : "ServerHost";
                 string destBusinessDir = Path.Combine(destRoot, businessRootName, "GameBusiness");
                 int exportedBiz = 0;
                 int skippedUnity = 0;
                 string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-                if (!string.IsNullOrWhiteSpace(options.BusinessSourceDirs))
-                {
-                    string[] rawDirs = options.BusinessSourceDirs.Split(new[] { ';', ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                    for (int i = 0; i < rawDirs.Length; i++)
-                    {
-                        string rel = rawDirs[i].Trim();
-                        if (string.IsNullOrEmpty(rel)) continue;
-                        string srcDir = Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(projectRoot, rel));
-                        if (!Directory.Exists(srcDir)) continue;
+                string dirsSpec = string.IsNullOrWhiteSpace(options.BusinessSourceDirs)
+                    ? ServerExportOptions.DefaultAutoScanDirs
+                    : options.BusinessSourceDirs;
 
-                        CopyPureCSharpBusinessFiles(srcDir, Path.Combine(destBusinessDir, SanitizeFolderSegment(rel)), ref exportedBiz, ref skippedUnity);
-                    }
+                string[] rawDirs = dirsSpec.Split(new[] { ';', ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < rawDirs.Length; i++)
+                {
+                    string rel = rawDirs[i].Trim();
+                    if (string.IsNullOrEmpty(rel)) continue;
+                    string srcDir = Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(projectRoot, rel));
+                    if (!Directory.Exists(srcDir)) continue;
+
+                    CopyPureCSharpBusinessFiles(srcDir, Path.Combine(destBusinessDir, SanitizeFolderSegment(rel)), ref exportedBiz, ref skippedUnity);
                 }
 
-                // 7. 拷贝静态生成服务端注册表（仅在已启用全部核心基础扩展或存在业务注册表时自动安全纳入）
+                // 7. 拷贝静态生成服务端注册表（与业务代码落到同一目标工程 Host/Hotfix，并在精简插件时自动生成无缺失引用的聚合入口）
                 int exportedGen = 0;
                 if (options.IncludeGeneratedRegistries)
                 {
                     string genSrc = Path.Combine(Application.dataPath, "StellarNetLiteGenerated");
                     if (Directory.Exists(genSrc))
                     {
-                        string genDest = Path.Combine(destRoot, "ServerHost", "GameGenerated");
+                        string genDest = Path.Combine(destRoot, businessRootName, "GameGenerated");
                         CopyServerGeneratedRegistries(genSrc, genDest, profile, ref exportedGen, ref skippedUnity);
                     }
                 }
@@ -663,6 +674,12 @@ namespace StellarNet.Lite.Editor.ServerExport
                 string name = Path.GetFileName(subDir);
                 if (name.Equals("Editor", StringComparison.OrdinalIgnoreCase)
                     || name.Equals("Client", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Samples", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("StellarNetLiteGenerated", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Plugins", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ThirdParty", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Resources", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("StreamingAssets", StringComparison.OrdinalIgnoreCase)
                     || name.Equals("bin", StringComparison.OrdinalIgnoreCase)
                     || name.Equals("obj", StringComparison.OrdinalIgnoreCase))
                 {
@@ -674,10 +691,32 @@ namespace StellarNet.Lite.Editor.ServerExport
 
         private static void CopyServerGeneratedRegistries(string srcDir, string destDir, ServerProfileConfig profile, ref int exportedCount, ref int skippedCount)
         {
-            // 如果已裁剪了内置基础扩展（DefaultGameFlow / RoomFlow / ObjectSync / Replay / NetworkMonitoring），
-            // 而当前生成的 Generated_Lite_* 引用了这些类型，则跳过引用缺失类型的分片以避免精简导出报错
             bool hasAllLiteExtensions = profile.EnableRoomLobby && profile.EnableObjectSync && profile.EnableReplay;
+            var metaShards = new List<string>();
+            var moduleBinderShards = new List<string>();
+            var roomBinderShards = new List<string>();
 
+            CopyServerGeneratedRegistriesRecursive(srcDir, destDir, hasAllLiteExtensions, metaShards, moduleBinderShards, roomBinderShards, ref exportedCount, ref skippedCount);
+
+            // 精简模式下（跳过了引用被裁剪 Lite 扩展的默认聚合器），自动生成一份仅汇总实际导出分片的聚合启动器，
+            // 确保项目自己的业务协议与房间组件（如 Generated_StarArena_RoomBinder）在 .NET 8 服务端 100% 自动注册生效！
+            if (!hasAllLiteExtensions && (metaShards.Count > 0 || moduleBinderShards.Count > 0 || roomBinderShards.Count > 0))
+            {
+                WritePrunedAggregatorRegistry(destDir, metaShards, moduleBinderShards, roomBinderShards);
+                exportedCount++;
+            }
+        }
+
+        private static void CopyServerGeneratedRegistriesRecursive(
+            string srcDir,
+            string destDir,
+            bool hasAllLiteExtensions,
+            List<string> metaShards,
+            List<string> moduleBinderShards,
+            List<string> roomBinderShards,
+            ref int exportedCount,
+            ref int skippedCount)
+        {
             foreach (string file in Directory.GetFiles(srcDir, "*.cs"))
             {
                 string fileName = Path.GetFileName(file);
@@ -688,7 +727,6 @@ namespace StellarNet.Lite.Editor.ServerExport
 
                 if (!hasAllLiteExtensions)
                 {
-                    // 精简模式裁剪了内置基础扩展（如 ObjectSync / Replay）时，跳过引用被裁剪扩展的 Lite 分片及依赖它的聚合器
                     if (fileName.Equals("AutoMessageMetaRegistry.cs", StringComparison.OrdinalIgnoreCase)
                         || fileName.Equals("AutoRegistry.cs", StringComparison.OrdinalIgnoreCase)
                         || text.Contains("ServerObjectSyncComponent")
@@ -706,12 +744,75 @@ namespace StellarNet.Lite.Editor.ServerExport
                 Directory.CreateDirectory(destDir);
                 File.Copy(file, Path.Combine(destDir, fileName), true);
                 exportedCount++;
+
+                string stem = Path.GetFileNameWithoutExtension(fileName);
+                if (stem.EndsWith("_MessageMeta", StringComparison.Ordinal)) metaShards.Add(stem);
+                else if (stem.EndsWith("_ModuleBinder", StringComparison.Ordinal)) moduleBinderShards.Add(stem);
+                else if (stem.EndsWith("_RoomBinder", StringComparison.Ordinal)) roomBinderShards.Add(stem);
             }
 
             foreach (string subDir in Directory.GetDirectories(srcDir))
             {
-                CopyServerGeneratedRegistries(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), profile, ref exportedCount, ref skippedCount);
+                CopyServerGeneratedRegistriesRecursive(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), hasAllLiteExtensions, metaShards, moduleBinderShards, roomBinderShards, ref exportedCount, ref skippedCount);
             }
+        }
+
+        private static void WritePrunedAggregatorRegistry(
+            string destDir,
+            List<string> metaShards,
+            List<string> moduleBinderShards,
+            List<string> roomBinderShards)
+        {
+            Directory.CreateDirectory(destDir);
+            var sb = new StringBuilder(1024);
+            sb.AppendLine("using System;");
+            sb.AppendLine("using System.Collections.Generic;");
+            sb.AppendLine("using StellarNet.Lite.Server.Core;");
+            sb.AppendLine("using StellarNet.Lite.Server.Infrastructure;");
+            sb.AppendLine("using StellarNet.Lite.Shared.Core;");
+            if (metaShards.Count > 0) sb.AppendLine("using StellarNet.Lite.Shared.Generated.Protocol.Meta;");
+            if (moduleBinderShards.Count > 0) sb.AppendLine("using StellarNet.Lite.Shared.Generated.Binders.GlobalModules;");
+            if (roomBinderShards.Count > 0) sb.AppendLine("using StellarNet.Lite.Shared.Generated.Binders.RoomComponents;");
+            sb.AppendLine();
+            sb.AppendLine("namespace StellarNet.Lite.Shared.Binders");
+            sb.AppendLine("{");
+            sb.AppendLine("    /// <summary>");
+            sb.AppendLine("    /// 精简插件导出自动生成的纯服务端聚合注册入口（由 .NET 8 ModuleInitializer 启动时自动装配）。");
+            sb.AppendLine("    /// </summary>");
+            sb.AppendLine("    public static class PrunedServerAutoBootstrap");
+            sb.AppendLine("    {");
+            sb.AppendLine("        [System.Runtime.CompilerServices.ModuleInitializer]");
+            sb.AppendLine("        public static void Initialize()");
+            sb.AppendLine("        {");
+            if (metaShards.Count > 0)
+            {
+                sb.AppendLine("            var typeToMeta = new Dictionary<Type, NetMessageMeta>();");
+                sb.AppendLine("            var msgIdToType = new Dictionary<int, Type>();");
+                foreach (string s in metaShards)
+                {
+                    sb.AppendLine($"            {s}.AppendTypeToMeta(typeToMeta);");
+                    sb.AppendLine($"            {s}.AppendMsgIdToType(msgIdToType);");
+                }
+                sb.AppendLine("            GeneratedRegistryHub.RegisterMessageMeta(typeToMeta, msgIdToType);");
+            }
+            if (moduleBinderShards.Count > 0 || roomBinderShards.Count > 0)
+            {
+                sb.AppendLine("            StellarNetServerContext.DefaultRegisterServerAction = (serverApp, deserializeFunc) =>");
+                sb.AppendLine("            {");
+                sb.AppendLine("                ServerRoomFactory.Clear();");
+                foreach (string s in moduleBinderShards) sb.AppendLine($"                {s}.RegisterServer(serverApp, deserializeFunc);");
+                foreach (string s in roomBinderShards) sb.AppendLine($"                {s}.RegisterServerFactory(serverApp);");
+                sb.AppendLine("            };");
+                sb.AppendLine("            StellarNetServerContext.DefaultBindComponentAction = (comp, dispatcher, deserializeFunc) =>");
+                sb.AppendLine("            {");
+                foreach (string s in roomBinderShards) sb.AppendLine($"                if ({s}.TryBindServer(comp, dispatcher, deserializeFunc)) return;");
+                sb.AppendLine("            };");
+            }
+            sb.AppendLine("        }");
+            sb.AppendLine("    }");
+            sb.AppendLine("}");
+
+            File.WriteAllText(Path.Combine(destDir, "PrunedServerAutoBootstrap.cs"), sb.ToString(), new UTF8Encoding(false));
         }
 
         private static bool LooksLikeUnityClientOrEditorScript(string filePath, string content)

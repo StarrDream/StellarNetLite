@@ -898,7 +898,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             var expCard = CreateSectionCard("导出与发布 (.NET 8)");
             var outDirField = new TextField("导出目录") { value = opts.OutputDirectory };
             outDirField.style.fontSize = 12f;
-            var bizDirsField = new TextField("业务纯 C# 目录 (分号分隔)") { value = opts.BusinessSourceDirs };
+            var bizDirsField = new TextField("业务扫描目录 (默认 Assets 自动识别)") { value = opts.BusinessSourceDirs };
             bizDirsField.style.fontSize = 12f;
             var genToggle = new Toggle("打包 Assets/StellarNetLiteGenerated 服务端注册表") { value = opts.IncludeGeneratedRegistries };
             genToggle.style.fontSize = 12f;
@@ -1441,8 +1441,27 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private void SetBanner(string msg, bool ok)
         {
+            // 详细日志统一输出到 Unity Console，不在 EditorWindow 顶部标题栏堆砌多行日志
+            if (!string.IsNullOrWhiteSpace(msg))
+            {
+                if (ok) Debug.Log("[StellarNet] " + msg);
+                else Debug.LogError("[StellarNet] " + msg);
+            }
+
             if (_statusBannerLabel == null) return;
-            _statusBannerLabel.text = msg;
+            string singleLine = string.IsNullOrWhiteSpace(msg) ? "就绪" : msg.Replace("\r", string.Empty);
+            int nl = singleLine.IndexOf('\n');
+            if (nl >= 0) singleLine = singleLine.Substring(0, nl);
+            if (!ok && singleLine.Length > 42)
+            {
+                singleLine = "操作失败，详见 Unity Console 日志";
+            }
+            else if (singleLine.Length > 64)
+            {
+                singleLine = singleLine.Substring(0, 61) + "...";
+            }
+
+            _statusBannerLabel.text = singleLine;
             _statusBannerLabel.style.color = ok ? TextSecondary : new Color(0.98f, 0.58f, 0.58f);
         }
 
