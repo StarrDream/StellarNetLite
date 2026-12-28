@@ -104,6 +104,69 @@ namespace StellarNet.Lite.Server.Infrastructure
         }
 
         /// <summary>
+        /// 热更新切换点：在服务端宿主线程同步原子替换业务入口（不断线、不销毁活跃会话与房间状态）。
+        /// 清理旧作用域与分发器引用以确保旧 AssemblyLoadContext 可被 GC 彻底卸载。
+        /// </summary>
+        public void HotSwapEntry(IServerHotfixEntry newEntry, HotfixScope newScope, HotfixScope previousScope)
+        {
+            if (newEntry == null) throw new ArgumentNullException(nameof(newEntry));
+            if (newScope == null) throw new ArgumentNullException(nameof(newScope));
+
+            Exception captured = null;
+            using (var done = new System.Threading.ManualResetEventSlim(false))
+            {
+                ExecuteOnServerThread(app =>
+                {
+                    try
+                    {
+                        previousScope?.Dispose();
+                        app.GlobalDispatcher.Clear();
+                        ServerRoomFactory.Clear();
+                        ServerRoomFactory.ComponentBinder = null;
+
+                        Func<byte[], int, int, Type, object> deserialize = Serializer.Deserialize;
+                        ServerRoomFactory.ComponentBinder = (comp, dispatcher) =>
+                            newEntry.BindServerComponent(comp, dispatcher, deserialize);
+
+                        int[] unauthIds = newEntry.GetUnauthenticatedGlobalC2SMsgIds();
+                        if (unauthIds != null)
+                        {
+                            for (int i = 0; i < unauthIds.Length; i++)
+                            {
+                                app.RegisterUnauthenticatedGlobalProtocol(unauthIds[i]);
+                            }
+                        }
+
+                        newEntry.RegisterServer(app, deserialize, newScope);
+                        newEntry.OnHotReloaded(app, newScope.Generation, newScope);
+
+                        NetLogger.LogInfo(
+                            "StellarNetServerContext",
+                            $"服务端热更新切换完成: Context:{Name}, Version:{newEntry.Version}, Gen:{newScope.Generation}");
+                    }
+                    catch (Exception ex)
+                    {
+                        captured = ex;
+                    }
+                    finally
+                    {
+                        done.Set();
+                    }
+                });
+
+                if (!done.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    throw new TimeoutException($"HotSwapEntry 超时: Context:{Name}, Version:{newEntry.Version}");
+                }
+            }
+
+            if (captured != null)
+            {
+                throw new InvalidOperationException($"HotSwapEntry 执行失败: {captured.Message}", captured);
+            }
+        }
+
+        /// <summary>
         /// 热更新切换点：原子替换业务模块与房间组件绑定器（为 Phase 2 ALC 热更预留核心入口）。
         /// </summary>
         public void HotSwapBinders(

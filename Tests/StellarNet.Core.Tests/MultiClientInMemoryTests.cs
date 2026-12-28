@@ -24,6 +24,7 @@ namespace StellarNet.Core.Tests
         public int ConnectionId;
     }
 
+    [Collection("StellarNetRuntime")]
     public class MultiClientInMemoryTests
     {
         private static void RegisterTestProtocols()
@@ -41,6 +42,7 @@ namespace StellarNet.Core.Tests
 
             GeneratedRegistryHub.RegisterMessageMeta(typeToMeta, idToType);
             GeneratedRegistryHub.RegisterUnauthenticatedGlobalC2S(new[] { 9001 });
+            NetMessageMapper.Reload();
         }
 
         [Fact]

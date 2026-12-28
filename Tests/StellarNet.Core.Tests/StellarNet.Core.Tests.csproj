@@ -16,4 +16,9 @@
   <ItemGroup>
     <ProjectReference Include="..\StellarNet.Core.Net8\StellarNet.Core.Net8.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\ServerTemplate~\ServerHost\HotfixAssemblyLoadContext.cs" Link="ServerHost\HotfixAssemblyLoadContext.cs" />
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\ServerTemplate~\ServerHost\HotfixManager.cs" Link="ServerHost\HotfixManager.cs" />
+  </ItemGroup>
 </Project>

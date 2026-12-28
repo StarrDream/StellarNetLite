@@ -325,6 +325,16 @@ namespace StellarNet.Lite.Server.Core
             }
         }
 
+        /// <summary>
+        /// 向在线会话发送原始预序列化数据包（供热更逻辑、帧同步二进制帧与网关转发使用）。
+        /// </summary>
+        public void SendRawPacket(Session session, int msgId, NetScope scope, string roomId, byte[] payload, int offset, int length)
+        {
+            if (_isDisposed || session == null || !session.IsOnline) return;
+            var packet = new Packet(0, msgId, scope, roomId ?? string.Empty, payload ?? Array.Empty<byte>(), offset, length);
+            _transport.SendToClient(session.ConnectionId, packet);
+        }
+
         #endregion
 
         #region 房间管理

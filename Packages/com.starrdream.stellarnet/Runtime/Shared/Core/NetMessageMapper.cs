@@ -27,6 +27,15 @@ namespace StellarNet.Lite.Shared.Core
         private static bool _isInitialized;
 
         /// <summary>
+        /// 强制重新从 GeneratedRegistryHub 导入并校验协议元数据（用于热更新新增协议或单元测试重置）。
+        /// </summary>
+        public static void Reload()
+        {
+            _isInitialized = false;
+            Initialize();
+        }
+
+        /// <summary>
         /// 从生成注册表导入并校验协议元数据。
         /// </summary>
         public static void Initialize()
