@@ -34,9 +34,12 @@ namespace StellarNet.ServerHost.Samples.Lockstep
         private const int MsgReturnLobbyReq = 9611;
         private const int MsgAddBotReq = 9612;
         private const int MsgRemoveBotReq = 9613;
+        private const int MsgStageClearedReport = 9614;
+        private const int MsgNextStageReq = 9615;
 
         private const int LogicTickRate = 20;
-        private const int MatchDurationFrames = 30 * LogicTickRate; // 30 秒一局
+        private int _stageIndex = 1;
+        private int TargetCoinsForStage(int stage) => 5 + (Math.Max(1, stage) - 1) * 3; // 第1关5枚、第2关8枚、第3关11枚...
 
         private static readonly string[] BotNames = { "Bot_Rex", "Bot_Kai", "Bot_Aria", "Bot_Zed", "Bot_Mei", "Bot_Leo" };
 
@@ -59,7 +62,8 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             public ulong RandomSeed;
             public int TickRate;
             public int Phase;
-            public int MatchDurationFrames;
+            public int StageIndex;
+            public int TargetCoins;
             public List<PlayerMeta> Roster = new List<PlayerMeta>();
             public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>();
         }
@@ -68,7 +72,8 @@ namespace StellarNet.ServerHost.Samples.Lockstep
         {
             public int Phase;
             public ulong RandomSeed;
-            public int MatchDurationFrames;
+            public int StageIndex;
+            public int TargetCoins;
             public List<PlayerMeta> Roster = new List<PlayerMeta>();
         }
         [Serializable] private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
@@ -172,13 +177,13 @@ namespace StellarNet.ServerHost.Samples.Lockstep
 
                 _historyFrames.Add(dto);
                 Broadcast(MsgFrame, dto);
-
-                if (sealedFrame.FrameId >= MatchDurationFrames) FinishMatchLocked();
+                // 闯关模式无倒计时强制结束：玩家吃满本关目标金币才触发结算！
             }
         }
 
-        private void StartMatchLocked()
+        private void StartMatchLocked(int stageIndex = 1)
         {
+            _stageIndex = Math.Max(1, stageIndex);
             _matchSeed = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _frameServer = new LockstepFrameServer(_matchSeed, LogicTickRate);
             _frameServer.OnDesyncDetected += report =>
@@ -245,7 +250,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             Broadcast(MsgMatchResult, new MatchResultDto
             {
                 TotalFrames = _historyFrames.Count,
-                Summary = $"对局完成 ({_historyFrames.Count} 帧确定性模拟结束)，战绩与奖励已写入数据库！",
+                Summary = $"恭喜通关第 {_stageIndex} 关（共耗时 {_historyFrames.Count / (float)LogicTickRate:F1} 秒 / {_historyFrames.Count} 帧），战绩与奖励已写入数据库！",
                 PlayerNames = names
             });
         }
@@ -291,7 +296,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                         Send(connId, MsgWelcome, new WelcomeDto
                         {
                             AssignedPlayerId = pid, RandomSeed = _matchSeed, TickRate = LogicTickRate, Phase = _phase,
-                            MatchDurationFrames = MatchDurationFrames, Roster = new List<PlayerMeta>(_roster.Values),
+                            StageIndex = _stageIndex, TargetCoins = TargetCoinsForStage(_stageIndex), Roster = new List<PlayerMeta>(_roster.Values),
                             HistoryFrames = _phase == 1 ? new List<FramePacketDto>(_historyFrames) : new List<FramePacketDto>()
                         });
                         BroadcastRoomStateLocked();
@@ -309,7 +314,17 @@ namespace StellarNet.ServerHost.Samples.Lockstep
                     }
                     case MsgStartMatchReq:
                     {
-                        if (_phase != 1 && _roster.Count > 0) StartMatchLocked();
+                        if (_phase != 1 && _roster.Count > 0) StartMatchLocked(1);
+                        break;
+                    }
+                    case MsgNextStageReq:
+                    {
+                        if (_phase != 1 && _roster.Count > 0) StartMatchLocked(_stageIndex + 1);
+                        break;
+                    }
+                    case MsgStageClearedReport:
+                    {
+                        if (_phase == 1) FinishMatchLocked();
                         break;
                     }
                     case MsgReturnLobbyReq:
@@ -358,7 +373,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
             }
         }
 
-        private void BroadcastRoomStateLocked() => Broadcast(MsgRoomState, new RoomStateDto { Phase = _phase, RandomSeed = _matchSeed, MatchDurationFrames = MatchDurationFrames, Roster = new List<PlayerMeta>(_roster.Values) });
+        private void BroadcastRoomStateLocked() => Broadcast(MsgRoomState, new RoomStateDto { Phase = _phase, RandomSeed = _matchSeed, StageIndex = _stageIndex, TargetCoins = TargetCoinsForStage(_stageIndex), Roster = new List<PlayerMeta>(_roster.Values) });
 
         private void Send(int connId, int msgId, object dto)
         {

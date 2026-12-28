@@ -40,10 +40,12 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private const int MsgReturnLobbyReq = 9611;
         private const int MsgAddBotReq = 9612;
         private const int MsgRemoveBotReq = 9613;
+        private const int MsgStageClearedReport = 9614;
+        private const int MsgNextStageReq = 9615;
 
         private const int LogicTickRate = 20;
         private const float FixedStepSec = 1f / LogicTickRate;
-        private const int DefaultMatchFrames = 30 * LogicTickRate; // 30 秒完整对局
+        private static int GetTargetCoinsForStage(int stage) => 5 + (Math.Max(1, stage) - 1) * 3; // 第1关5枚、第2关8枚、第3关11枚...
 
         [Header("3D 角色与动画素材 (由场景自动绑定)")]
         [SerializeField] private GameObject characterModelPrefab;
@@ -57,8 +59,8 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         [Serializable] private sealed class ReadyReqDto { public bool Ready; }
         [Serializable] private sealed class InputItemDto { public int PlayerId; public long MoveXRaw; public long MoveZRaw; public uint ActionButtons; }
         [Serializable] private sealed class FramePacketDto { public int FrameId; public List<InputItemDto> Inputs = new List<InputItemDto>(); public List<PlayerMeta> JoinedPlayers = new List<PlayerMeta>(); public List<int> RemovedBotIds = new List<int>(); }
-        [Serializable] private sealed class WelcomeDto { public int AssignedPlayerId; public ulong RandomSeed; public int TickRate; public int Phase; public int MatchDurationFrames; public List<PlayerMeta> Roster = new List<PlayerMeta>(); public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>(); }
-        [Serializable] private sealed class RoomStateDto { public int Phase; public ulong RandomSeed; public int MatchDurationFrames; public List<PlayerMeta> Roster = new List<PlayerMeta>(); }
+        [Serializable] private sealed class WelcomeDto { public int AssignedPlayerId; public ulong RandomSeed; public int TickRate; public int Phase; public int StageIndex; public int TargetCoins; public List<PlayerMeta> Roster = new List<PlayerMeta>(); public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>(); }
+        [Serializable] private sealed class RoomStateDto { public int Phase; public ulong RandomSeed; public int StageIndex; public int TargetCoins; public List<PlayerMeta> Roster = new List<PlayerMeta>(); }
         [Serializable] private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
         [Serializable] private sealed class SyncStatusDto { public int FrameId; public bool Matched; public int OnlineCount; public string Detail; }
         [Serializable] private sealed class MatchResultDto { public int TotalFrames; public string Summary; }
@@ -172,7 +174,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     LastActions[inp.PlayerId] = inp.ActionMask;
                 }
 
-                // 2. 确定性更新全部自由行动 Bot（全定点数 + DeterministicRandom，双端 100% 比特一致！）
+                // 2. 确定性更新全部自由行动 Bot（纯环境自由漫步与待机，不抢金币、不干扰闯关目标！）
                 for (int i = 0; i < Bots.Count; i++)
                 {
                     DeterministicBotState bot = Bots[i];
@@ -187,22 +189,14 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                         continue;
                     }
 
-                    FixVec3 goal = bot.ChasingCoin
-                        ? CoinPos
-                        : new FixVec3(Fix64.FromInt(bot.TargetX), Fix64.Zero, Fix64.FromInt(bot.TargetZ));
-
+                    FixVec3 goal = new FixVec3(Fix64.FromInt(bot.TargetX), Fix64.Zero, Fix64.FromInt(bot.TargetZ));
                     FixVec3 diff = goal - body.Position;
                     if (diff.SqrMagnitude <= Fix64.FromMilli(400))
                     {
                         bot.TargetX = _rng.NextRange(-6, 7);
                         bot.TargetZ = _rng.NextRange(-3, 4);
-                        bot.ChasingCoin = _rng.NextRange(0, 10) < 5;
                         bot.WaitTicks = _rng.NextRange(25, 65);
                         body.Velocity = FixVec3.Zero;
-                        // 停下时随机摆手打招呼或交谈互动！
-                        int emoteRoll = _rng.NextRange(0, 3);
-                        if (emoteRoll == 1) LastActions[bot.EntityId] = 1u;
-                        else if (emoteRoll == 2) LastActions[bot.EntityId] = 2u;
                     }
                     else
                     {
@@ -213,16 +207,18 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 // 3. 确定性物理步进与碰撞分离
                 World.Step(fixedDeltaTime);
 
-                // 4. 确定性抢金币判定
+                // 4. 确定性闯关吃金币判定（仅真实玩家可拾取，Bot 绝对不抢金币！）
                 IReadOnlyList<LockstepBody> bodies = World.Bodies;
                 for (int i = 0; i < bodies.Count; i++)
                 {
                     LockstepBody b = bodies[i];
+                    if (Roster.TryGetValue(b.EntityId, out PlayerMeta pm) && pm.IsBot) continue;
+
                     if ((b.Position - CoinPos).SqrMagnitude <= _collectDistSq)
                     {
                         Scores[b.EntityId] = (Scores.TryGetValue(b.EntityId, out int s) ? s : 0) + 10;
                         TotalCoins++;
-                        LastActions[b.EntityId] = 1u; // 抢到金币挥手庆祝！
+                        LastActions[b.EntityId] = 1u; // 吃到金币挥手庆祝！
                         RespawnCoin();
                         break;
                     }
@@ -270,7 +266,9 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private CoinArenaSimulation _soloSimB;
         private LockstepSimulationRunner _soloRunnerB;
         private ulong _matchSeed = 20260501UL;
-        private int _matchDurationFrames = DefaultMatchFrames;
+        private int _stageIndex = 1;
+        private int _targetCoins = 5;
+        private bool _stageClearReported;
         private int _localPlayerId = 1;
         private bool _localReady;
         private bool _connected;
@@ -279,6 +277,9 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private readonly List<FramePacketDto> _recordedFrames = new List<FramePacketDto>();
         private int _replayCursor;
         private float _replayAccum;
+        private bool _replayPaused;
+        private float _replaySpeed = 1f;
+        private bool _suppressSliderCallback;
         private float _inputSendAccum;
         private float _soloAccum;
         private uint _pendingAction;
@@ -300,6 +301,12 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private GameObject _lobbyPanel;
         private GameObject _hudPanel;
         private GameObject _settlementPanel;
+        private GameObject _actionDockGo;
+        private GameObject _replayBarGo;
+        private Slider _replaySlider;
+        private Text _replayTimeText;
+        private Text _replayPlayPauseText;
+        private Text _replaySpeedText;
 
         private InputField _ipInput;
         private InputField _portInput;
@@ -371,6 +378,8 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             if (_launcherPanel != null) _launcherPanel.SetActive(p == GamePhase.Launcher);
             if (_lobbyPanel != null) _lobbyPanel.SetActive(p == GamePhase.Lobby);
             if (_hudPanel != null) _hudPanel.SetActive(p == GamePhase.Playing || p == GamePhase.Replaying);
+            if (_actionDockGo != null) _actionDockGo.SetActive(p == GamePhase.Playing);
+            if (_replayBarGo != null) _replayBarGo.SetActive(p == GamePhase.Replaying);
             if (_settlementPanel != null) _settlementPanel.SetActive(p == GamePhase.Settled);
             if (_coinVisual != null) _coinVisual.gameObject.SetActive(p == GamePhase.Playing || p == GamePhase.Replaying);
             RefreshLocalization();
@@ -428,10 +437,12 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             else _transport.StartClient();
         }
 
-        private void StartSoloMatch()
+        private void StartSoloMatch(int stage = 1)
         {
+            _stageIndex = Math.Max(1, stage);
+            _targetCoins = GetTargetCoinsForStage(_stageIndex);
+            _stageClearReported = false;
             _matchSeed = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            _matchDurationFrames = DefaultMatchFrames;
             _hostServer = new LockstepFrameServer(_matchSeed, LogicTickRate);
             _hostServer.RegisterPlayer(1);
             _hostServer.OnDesyncDetected += r =>
@@ -462,8 +473,8 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             AddDeterministicBot();
 
             SwitchPhase(GamePhase.Playing);
-            AppendLog(T("[单机闭环开局] 你的角色仅由 WASD 手动控制！[1] 摆手打招呼，[2] 交谈互动，Bot 会自主漫步抢金币，双端 StateHash 100% 一致！",
-                "[Solo Started] You control your character manually (WASD, [1] Wave, [2] Talk). Deterministic Bots roam freely with 100% StateHash MATCH!"));
+            AppendLog(T($"[第 {_stageIndex} 关开始] 吃满 {_targetCoins} 枚金币过关（不限时，可畅玩）！WASD 手动控制，Bot 仅自由漫步陪伴不抢金币！",
+                $"[Stage {_stageIndex}] Collect {_targetCoins} gold coins to clear (no timer)! Manual WASD; Bots wander passively."));
         }
 
         private void AddDeterministicBot()
@@ -569,7 +580,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 SendToClient(cid, MsgWelcome, new WelcomeDto
                 {
                     AssignedPlayerId = pid, RandomSeed = _matchSeed, TickRate = LogicTickRate, Phase = _hostPhase,
-                    MatchDurationFrames = DefaultMatchFrames, Roster = new List<PlayerMeta>(_hostRoster.Values),
+                    StageIndex = _stageIndex, TargetCoins = _targetCoins, Roster = new List<PlayerMeta>(_hostRoster.Values),
                     HistoryFrames = _hostPhase == 1 ? new List<FramePacketDto>(_hostHistory) : new List<FramePacketDto>()
                 });
                 BroadcastHostRoom();
@@ -580,19 +591,32 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 rm.Ready = req != null ? req.Ready : !rm.Ready;
                 BroadcastHostRoom();
             }
-            else if (p.MsgId == MsgStartMatchReq && _hostPhase != 1 && _hostRoster.Count > 0)
+            else if ((p.MsgId == MsgStartMatchReq || p.MsgId == MsgNextStageReq) && _hostPhase != 1 && _hostRoster.Count > 0)
             {
+                _stageIndex = p.MsgId == MsgNextStageReq ? _stageIndex + 1 : 1;
+                _targetCoins = GetTargetCoinsForStage(_stageIndex);
                 _matchSeed = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 _hostServer = new LockstepFrameServer(_matchSeed, LogicTickRate);
                 _hostServer.OnDesyncDetected += r => BroadcastHost(MsgSyncStatus, new SyncStatusDto { FrameId = r.FrameId, Matched = false, OnlineCount = _hostConnToPid.Count, Detail = $"Frame #{r.FrameId}: P{r.PlayerA}!==P{r.PlayerB}" });
                 _hostHistory.Clear(); _hostPendingJoins.Clear(); _hostActiveBotIds.Clear(); _hostPendingBotRemovals.Clear();
                 foreach (var m in _hostRoster.Values) { _hostServer.RegisterPlayer(m.PlayerId); _hostPendingJoins.Add(m); }
-                // Host 开局默认带 2 个全端同步确定性 Bot！
                 _nextBotEntityId = 100;
                 QueueHostAddBot();
                 QueueHostAddBot();
                 _hostPhase = 1;
                 BroadcastHostRoom();
+            }
+            else if (p.MsgId == MsgStageClearedReport && _hostPhase == 1)
+            {
+                _hostPhase = 2;
+                foreach (var m in _hostRoster.Values) m.Ready = false;
+                BroadcastHostRoom();
+                BroadcastHost(MsgMatchResult, new MatchResultDto
+                {
+                    TotalFrames = _hostHistory.Count,
+                    Summary = T($"恭喜通关第 {_stageIndex} 关！（耗时 {_hostHistory.Count * FixedStepSec:F1} 秒 / {_hostHistory.Count} 帧）",
+                        $"Stage {_stageIndex} Cleared! ({_hostHistory.Count * FixedStepSec:F1}s / {_hostHistory.Count} frames)")
+                });
             }
             else if (p.MsgId == MsgAddBotReq && _hostPhase == 1)
             {
@@ -636,7 +660,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             _hostPendingBotRemovals.Add(bid);
         }
 
-        private void BroadcastHostRoom() => BroadcastHost(MsgRoomState, new RoomStateDto { Phase = _hostPhase, RandomSeed = _matchSeed, MatchDurationFrames = DefaultMatchFrames, Roster = new List<PlayerMeta>(_hostRoster.Values) });
+        private void BroadcastHostRoom() => BroadcastHost(MsgRoomState, new RoomStateDto { Phase = _hostPhase, RandomSeed = _matchSeed, StageIndex = _stageIndex, TargetCoins = _targetCoins, Roster = new List<PlayerMeta>(_hostRoster.Values) });
 
         private void OnClientReceive(Packet p)
         {
@@ -644,7 +668,9 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             if (p.MsgId == MsgWelcome)
             {
                 var w = JsonConvert.DeserializeObject<WelcomeDto>(json); if (w == null) return;
-                _localPlayerId = w.AssignedPlayerId; _matchSeed = w.RandomSeed; _matchDurationFrames = w.MatchDurationFrames > 0 ? w.MatchDurationFrames : DefaultMatchFrames;
+                _localPlayerId = w.AssignedPlayerId; _matchSeed = w.RandomSeed;
+                _stageIndex = Math.Max(1, w.StageIndex);
+                _targetCoins = w.TargetCoins > 0 ? w.TargetCoins : GetTargetCoinsForStage(_stageIndex);
                 _lobbyRoster = w.Roster ?? new List<PlayerMeta>();
                 if (w.Phase == 1)
                 {
@@ -660,10 +686,12 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             {
                 var st = JsonConvert.DeserializeObject<RoomStateDto>(json); if (st == null) return;
                 _lobbyRoster = st.Roster ?? new List<PlayerMeta>();
-                _matchDurationFrames = st.MatchDurationFrames > 0 ? st.MatchDurationFrames : DefaultMatchFrames;
+                _stageIndex = Math.Max(1, st.StageIndex);
+                _targetCoins = st.TargetCoins > 0 ? st.TargetCoins : GetTargetCoinsForStage(_stageIndex);
                 if (st.Phase == 1 && _phase != GamePhase.Playing)
                 {
                     _matchSeed = st.RandomSeed; BeginClientSim(_matchSeed); SwitchPhase(GamePhase.Playing);
+                    AppendLog(T($"[第 {_stageIndex} 关开始] 玩家合作吃满 {_targetCoins} 枚金币过关！", $"[Stage {_stageIndex}] Collect {_targetCoins} coins to clear!"));
                 }
                 else if (st.Phase == 0 && _phase != GamePhase.Lobby)
                 {
@@ -691,7 +719,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
         private void BeginClientSim(ulong seed)
         {
-            ClearVisuals(); _recordedFrames.Clear(); _desyncDetected = false;
+            ClearVisuals(); _recordedFrames.Clear(); _desyncDetected = false; _stageClearReported = false;
             _sim = new CoinArenaSimulation(seed);
             _runner = new LockstepSimulationRunner(_sim, LogicTickRate);
         }
@@ -706,6 +734,13 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             for (int i = 0; i < dto.Inputs.Count; i++) fd.Inputs.Add(new LockstepPlayerInput { PlayerId = dto.Inputs[i].PlayerId, MoveXRaw = dto.Inputs[i].MoveXRaw, MoveZRaw = dto.Inputs[i].MoveZRaw, ActionMask = dto.Inputs[i].ActionButtons });
             _runner.EnqueueFrame(fd);
             _runner.PumpAvailableFrames(maxFramesOverride: 32);
+
+            // 闯关通关检测：所有真实玩家共同吃满目标金币即过关！
+            if (_phase == GamePhase.Playing && !_stageClearReported && _sim.TotalCoins >= _targetCoins)
+            {
+                _stageClearReported = true;
+                SendToServer(MsgStageClearedReport, new ReadyReqDto { Ready = true });
+            }
         }
 
         private void ApplyBotRemovals(List<int> removedIds)
@@ -748,18 +783,99 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private void StartReplay()
         {
             if (_recordedFrames.Count == 0) return;
-            ClearVisuals();
-            _sim = new CoinArenaSimulation(_matchSeed);
-            if (_mode == RunMode.Solo)
+            _replayPaused = false;
+            _replaySpeed = 1f;
+            _replayAccum = 0f;
+            if (_replaySlider != null)
             {
-                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 1, Nickname = _nickname, IsBot = false });
-                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 100, Nickname = BotNames[0], IsBot = true });
-                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 101, Nickname = BotNames[1], IsBot = true });
+                _suppressSliderCallback = true;
+                _replaySlider.minValue = 0;
+                _replaySlider.maxValue = Math.Max(1, _recordedFrames.Count);
+                _replaySlider.value = 0;
+                _suppressSliderCallback = false;
             }
-            _runner = new LockstepSimulationRunner(_sim, LogicTickRate);
-            _replayCursor = 0; _replayAccum = 0f;
+            SeekReplayToFrame(0);
             SwitchPhase(GamePhase.Replaying);
-            AppendLog(T($"[确定性录像回放] 零网络流量重放 {_recordedFrames.Count} 帧...", $"[Replay] Playing {_recordedFrames.Count} recorded frames locally..."));
+            UpdateReplayUi();
+            AppendLog(T($"[确定性录像回放] 共 {_recordedFrames.Count} 帧 ({_recordedFrames.Count * FixedStepSec:F1}s)，支持进度条任意拖动跳转与 0.5x~4x 倍速播放！",
+                $"[Replay] {_recordedFrames.Count} frames ready. Scrub timeline or change playback speed (0.5x~4x)!"));
+        }
+
+        /// <summary>
+        /// 确定性录像任意帧精准跳转（向后拖直接增量快进，向前拖毫秒级重演定位到目标帧，100% 比特精确）。
+        /// </summary>
+        private void SeekReplayToFrame(int targetFrame)
+        {
+            if (_recordedFrames.Count == 0) return;
+            targetFrame = Mathf.Clamp(targetFrame, 0, _recordedFrames.Count);
+
+            if (targetFrame < _replayCursor || _sim == null || _runner == null)
+            {
+                ClearVisuals();
+                _sim = new CoinArenaSimulation(_matchSeed);
+                if (_mode == RunMode.Solo)
+                {
+                    _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 1, Nickname = _nickname, IsBot = false });
+                    _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 100, Nickname = BotNames[0], IsBot = true });
+                    _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 101, Nickname = BotNames[1], IsBot = true });
+                }
+                _runner = new LockstepSimulationRunner(_sim, LogicTickRate);
+                _replayCursor = 0;
+            }
+
+            while (_replayCursor < targetFrame)
+            {
+                StepOneReplayFrame();
+            }
+
+            Sync3DVisuals();
+            UpdateReplayUi();
+        }
+
+        private void StepOneReplayFrame()
+        {
+            if (_replayCursor >= _recordedFrames.Count || _sim == null || _runner == null) return;
+            FramePacketDto dto = _recordedFrames[_replayCursor++];
+            _sim.ApplyJoinedPlayers(dto.JoinedPlayers);
+            ApplyBotRemovals(dto.RemovedBotIds);
+            var fd = new LockstepFrameData { FrameId = dto.FrameId };
+            for (int i = 0; i < dto.Inputs.Count; i++)
+            {
+                fd.Inputs.Add(new LockstepPlayerInput
+                {
+                    PlayerId = dto.Inputs[i].PlayerId,
+                    MoveXRaw = dto.Inputs[i].MoveXRaw,
+                    MoveZRaw = dto.Inputs[i].MoveZRaw,
+                    ActionMask = dto.Inputs[i].ActionButtons
+                });
+            }
+            _runner.EnqueueFrame(fd);
+            _runner.PumpAvailableFrames();
+        }
+
+        private void UpdateReplayUi()
+        {
+            if (_phase != GamePhase.Replaying) return;
+            if (_replaySlider != null)
+            {
+                _suppressSliderCallback = true;
+                _replaySlider.value = _replayCursor;
+                _suppressSliderCallback = false;
+            }
+            if (_replayTimeText != null)
+            {
+                float curSec = _replayCursor * FixedStepSec;
+                float totalSec = _recordedFrames.Count * FixedStepSec;
+                _replayTimeText.text = $"{FormatTime(curSec)} / {FormatTime(totalSec)}  (#{_replayCursor}/{_recordedFrames.Count})";
+            }
+            if (_replayPlayPauseText != null) _replayPlayPauseText.text = _replayPaused ? T("▶ 播放", "▶ Play") : T("❚❚ 暂停", "❚❚ Pause");
+            if (_replaySpeedText != null) _replaySpeedText.text = $"{_replaySpeed:0.#}x";
+        }
+
+        private static string FormatTime(float sec)
+        {
+            int total = Mathf.Max(0, Mathf.FloorToInt(sec));
+            return $"{total / 60:D2}:{total % 60:D2}";
         }
 
         #endregion
@@ -787,14 +903,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     for (int i = 0; i < f.Inputs.Count; i++) dto.Inputs.Add(new InputItemDto { PlayerId = f.Inputs[i].PlayerId, MoveXRaw = f.Inputs[i].MoveXRaw, MoveZRaw = f.Inputs[i].MoveZRaw, ActionButtons = f.Inputs[i].ActionMask });
                     _hostHistory.Add(dto);
                     BroadcastHost(MsgFrame, dto);
-                    if (f.FrameId >= DefaultMatchFrames)
-                    {
-                        _hostPhase = 2;
-                        foreach (var m in _hostRoster.Values) m.Ready = false;
-                        BroadcastHostRoom();
-                        BroadcastHost(MsgMatchResult, new MatchResultDto { TotalFrames = _hostHistory.Count, Summary = T("Host 房间对局完成！", "Host match complete!") });
-                        break;
-                    }
+                    // 闯关模式无倒计时强制结束：吃满金币后由 MsgStageClearedReport 结算！
                 }
             }
 
@@ -840,32 +949,37 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                         _hostServer.ReportClientStateHash(f.FrameId, 1, _runner.LastStateHash, out _);
                         _hostServer.ReportClientStateHash(f.FrameId, 2, _soloRunnerB.LastStateHash, out _);
                     }
-                    if (f.FrameId >= _matchDurationFrames)
+                    if (_sim.TotalCoins >= _targetCoins)
                     {
-                        EnterSettlement(T("单机双端全程 StateHash 100% MATCH！", "Dual-client StateHash matched 100%!"));
+                        EnterSettlement(T($"恭喜通关第 {_stageIndex} 关！（耗时 {f.FrameId * FixedStepSec:F1}s · 双端 StateHash 100% MATCH！）",
+                            $"Stage {_stageIndex} Cleared! ({f.FrameId * FixedStepSec:F1}s · 100% StateHash MATCH!)"));
                         break;
                     }
                 }
             }
 
-            // 录像回放
+            // 录像回放（支持 Space 暂停、倍速与进度条实时拖动跳转）
             if (_phase == GamePhase.Replaying && _sim != null && _runner != null)
             {
-                _replayAccum += Time.deltaTime;
-                while (_replayAccum >= FixedStepSec)
+                if (Input.GetKeyDown(KeyCode.Space)) { _replayPaused = !_replayPaused; UpdateReplayUi(); }
+                if (!_replayPaused)
                 {
-                    _replayAccum -= FixedStepSec;
-                    if (_replayCursor < _recordedFrames.Count)
+                    _replayAccum += Time.deltaTime * _replaySpeed;
+                    while (_replayAccum >= FixedStepSec)
                     {
-                        FramePacketDto dto = _recordedFrames[_replayCursor++];
-                        _sim.ApplyJoinedPlayers(dto.JoinedPlayers);
-                        ApplyBotRemovals(dto.RemovedBotIds);
-                        var fd = new LockstepFrameData { FrameId = dto.FrameId };
-                        for (int i = 0; i < dto.Inputs.Count; i++) fd.Inputs.Add(new LockstepPlayerInput { PlayerId = dto.Inputs[i].PlayerId, MoveXRaw = dto.Inputs[i].MoveXRaw, MoveZRaw = dto.Inputs[i].MoveZRaw, ActionMask = dto.Inputs[i].ActionButtons });
-                        _runner.EnqueueFrame(fd); _runner.PumpAvailableFrames();
+                        _replayAccum -= FixedStepSec;
+                        if (_replayCursor < _recordedFrames.Count)
+                        {
+                            StepOneReplayFrame();
+                        }
+                        else
+                        {
+                            _replayPaused = true;
+                            break;
+                        }
                     }
-                    else { SwitchPhase(GamePhase.Settled); break; }
                 }
+                UpdateReplayUi();
             }
 
             if (_phase == GamePhase.Playing || _phase == GamePhase.Replaying)
@@ -1172,7 +1286,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             h.spacing = 10f; h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
 
             BindBtn(CreateRoundedButton(row, "", new Color(0.20f, 0.48f, 0.90f), () => { _localReady = !_localReady; SendToServer(MsgReadyReq, new ReadyReqDto { Ready = _localReady }); }), "准备 / 取消", "Toggle Ready");
-            BindBtn(CreateRoundedButton(row, "", new Color(0.10f, 0.64f, 0.44f), () => SendToServer(MsgStartMatchReq, new ReadyReqDto { Ready = true })), "开始 30 秒对局", "Start 30s Match");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.10f, 0.64f, 0.44f), () => SendToServer(MsgStartMatchReq, new ReadyReqDto { Ready = true })), "开始闯关 (第 1 关)", "Start Stage 1");
             BindBtn(CreateRoundedButton(row, "", new Color(0.32f, 0.36f, 0.46f), () => { StopSession(); SwitchPhase(GamePhase.Launcher); }), "返回", "Back");
         }
 
@@ -1214,12 +1328,13 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             _logText = CreateText(logBox, "", 12, new Color(0.84f, 0.90f, 0.97f), TextAnchor.UpperLeft, FontStyle.Normal);
             Stretch(_logText.rectTransform, 12f, 12f, 8f, 8f);
 
-            // 右下角动作与 Bot 快捷栏
+            // 右下角局内动作与 Bot 快捷栏
             RectTransform dock = CreateRoundedPanel(hud, "ActionDock", new Color(0.07f, 0.10f, 0.16f, 0.86f));
             dock.anchorMin = dock.anchorMax = dock.pivot = new Vector2(1f, 0f);
             dock.anchoredPosition = new Vector2(-14f, 14f);
             dock.sizeDelta = new Vector2(680f, 64f);
             AddSoftShadow(dock.gameObject);
+            _actionDockGo = dock.gameObject;
 
             var dh = dock.gameObject.AddComponent<HorizontalLayoutGroup>();
             dh.padding = new RectOffset(10, 10, 10, 10); dh.spacing = 8f;
@@ -1231,6 +1346,49 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             _botBtnText = addBotBtn.GetComponentInChildren<Text>();
             BindBtn(CreateRoundedButton(dock, "", new Color(0.32f, 0.36f, 0.46f), RemoveDeterministicBot), "- 移除 Bot", "- Remove Bot");
             BindBtn(CreateRoundedButton(dock, "", new Color(0.76f, 0.24f, 0.28f), InjectDesyncCheat), "测试不同步", "Test Desync");
+
+            // 回放专用专业播放器进度条控制栏（拖动任意帧跳转 + 播放/暂停 + ±3秒 + 0.5x~4x倍速）
+            RectTransform rbar = CreateRoundedPanel(hud, "ReplayControlBar", new Color(0.07f, 0.10f, 0.17f, 0.94f));
+            rbar.anchorMin = new Vector2(0.5f, 0f); rbar.anchorMax = new Vector2(0.5f, 0f); rbar.pivot = new Vector2(0.5f, 0f);
+            rbar.anchoredPosition = new Vector2(0f, 14f);
+            rbar.sizeDelta = new Vector2(760f, 102f);
+            AddSoftShadow(rbar.gameObject);
+            _replayBarGo = rbar.gameObject;
+
+            _replaySlider = CreateStyledSlider(rbar);
+            RectTransform srt = _replaySlider.GetComponent<RectTransform>();
+            srt.anchorMin = new Vector2(0f, 1f); srt.anchorMax = new Vector2(1f, 1f); srt.pivot = new Vector2(0.5f, 1f);
+            srt.anchoredPosition = new Vector2(0f, -14f); srt.sizeDelta = new Vector2(-36f, 24f);
+            _replaySlider.wholeNumbers = true;
+            _replaySlider.onValueChanged.AddListener(v =>
+            {
+                if (_suppressSliderCallback || _phase != GamePhase.Replaying) return;
+                SeekReplayToFrame(Mathf.RoundToInt(v));
+            });
+
+            RectTransform rrow = CreatePanel(rbar, "ReplayBtns", Color.clear);
+            rrow.anchorMin = new Vector2(0f, 0f); rrow.anchorMax = new Vector2(1f, 0f); rrow.pivot = new Vector2(0.5f, 0f);
+            rrow.anchoredPosition = new Vector2(0f, 12f); rrow.sizeDelta = new Vector2(-32f, 38f);
+            var rh = rrow.gameObject.AddComponent<HorizontalLayoutGroup>();
+            rh.spacing = 8f; rh.childControlWidth = rh.childControlHeight = rh.childForceExpandWidth = rh.childForceExpandHeight = true;
+
+            Button ppBtn = CreateRoundedButton(rrow, "❚❚ 暂停", new Color(0.10f, 0.64f, 0.46f), () => { _replayPaused = !_replayPaused; UpdateReplayUi(); });
+            _replayPlayPauseText = ppBtn.GetComponentInChildren<Text>();
+
+            BindBtn(CreateRoundedButton(rrow, "", new Color(0.24f, 0.36f, 0.54f), () => SeekReplayToFrame(_replayCursor - 60)), "◀◀ 快退 3s", "◀◀ -3s");
+            BindBtn(CreateRoundedButton(rrow, "", new Color(0.24f, 0.36f, 0.54f), () => SeekReplayToFrame(_replayCursor + 60)), "快进 3s ▶▶", "+3s ▶▶");
+
+            Button spdBtn = CreateRoundedButton(rrow, "1x", new Color(0.52f, 0.34f, 0.86f), () =>
+            {
+                _replaySpeed = _replaySpeed < 0.9f ? 1f : (_replaySpeed < 1.9f ? 2f : (_replaySpeed < 3.9f ? 4f : 0.5f));
+                UpdateReplayUi();
+            });
+            _replaySpeedText = spdBtn.GetComponentInChildren<Text>();
+
+            _replayTimeText = CreateText(rrow, "00:00 / 00:00", 13, new Color(0.92f, 0.95f, 1f), TextAnchor.MiddleCenter, FontStyle.Bold);
+
+            BindBtn(CreateRoundedButton(rrow, "", new Color(0.36f, 0.38f, 0.46f), () => SwitchPhase(GamePhase.Settled)), "结束回放", "Exit Replay");
+            _replayBarGo.SetActive(false);
         }
 
         private void BuildSettlementPanel()
@@ -1253,12 +1411,17 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             var h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
             h.spacing = 10f; h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
 
-            BindBtn(CreateRoundedButton(row, "", new Color(0.52f, 0.34f, 0.86f), StartReplay), "观看确定性录像回放", "Watch Deterministic Replay");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.52f, 0.34f, 0.86f), StartReplay), "观看录像回放 (进度条/倍速)", "Watch Replay (Scrub & Speed)");
             BindBtn(CreateRoundedButton(row, "", new Color(0.10f, 0.64f, 0.44f), () =>
             {
-                if (_mode == RunMode.Solo) StartSoloMatch();
+                if (_mode == RunMode.Solo) StartSoloMatch(_stageIndex + 1);
+                else SendToServer(MsgNextStageReq, new ReadyReqDto());
+            }), "挑战下一关 ▶", "Next Stage ▶");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.32f, 0.36f, 0.46f), () =>
+            {
+                if (_mode == RunMode.Solo) { StopSession(); SwitchPhase(GamePhase.Launcher); }
                 else SendToServer(MsgReturnLobbyReq, new ReadyReqDto());
-            }), "再来一局 / 返回大厅", "Rematch / Back to Lobby");
+            }), "返回大厅", "Lobby");
         }
 
         private void InjectDesyncCheat()
@@ -1296,18 +1459,50 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         {
             if (_topMetricsText == null || _runner == null) return;
             int curF = _runner.ExecutedFrameId;
-            float remain = Mathf.Max(0f, (_matchDurationFrames - curF) * FixedStepSec);
             int botCount = _sim != null ? _sim.Bots.Count : 0;
+            int collected = _sim != null ? _sim.TotalCoins : 0;
             int myScore = (_sim != null && _sim.Scores.TryGetValue(_localPlayerId, out int sc)) ? sc : 0;
-            string tag = _phase == GamePhase.Replaying ? T("[回放]", "[REPLAY]") : T("[帧同步]", "[LOCKSTEP]");
+            string tag = _phase == GamePhase.Replaying ? T("[录像回放]", "[REPLAY]") : T($"[第 {_stageIndex} 关]", $"[Stage {_stageIndex}]");
 
             _topMetricsText.text = T(
-                $"{tag} 剩余 {remain:F1}s  ·  帧 #{curF}  ·  你的得分: {myScore}  ·  Bot: {botCount}",
-                $"{tag} {remain:F1}s  ·  Frame #{curF}  ·  Score: {myScore}  ·  Bots: {botCount}");
+                $"{tag} 闯关进度: {collected}/{_targetCoins} 金币  ·  耗时 {FormatTime(curF * FixedStepSec)}  ·  得分 {myScore}  ·  Bot: {botCount}",
+                $"{tag} Coins: {collected}/{_targetCoins}  ·  Time {FormatTime(curF * FixedStepSec)}  ·  Score {myScore}  ·  Bots: {botCount}");
 
             if (_hashPillBg != null) _hashPillBg.color = !_desyncDetected ? new Color(0.10f, 0.56f, 0.36f, 1f) : new Color(0.76f, 0.20f, 0.22f, 1f);
             if (_hashPillText != null) _hashPillText.text = !_desyncDetected ? $"Hash MATCH · {_runner.LastStateHash:X8}" : "DESYNC ALERT!";
             if (_botBtnText != null) _botBtnText.text = T($"+ 添加 Bot ({botCount})", $"+ Add Bot ({botCount})");
+        }
+
+        private Slider CreateStyledSlider(Transform parent)
+        {
+            var go = new GameObject("ReplaySlider", typeof(RectTransform), typeof(Slider));
+            go.transform.SetParent(parent, false);
+            var slider = go.GetComponent<Slider>();
+
+            RectTransform bg = CreateRoundedPanel(go.transform, "Background", new Color(0.18f, 0.23f, 0.33f, 1f));
+            bg.anchorMin = new Vector2(0f, 0.25f); bg.anchorMax = new Vector2(1f, 0.75f); bg.offsetMin = Vector2.zero; bg.offsetMax = Vector2.zero;
+
+            var fillArea = new GameObject("FillArea", typeof(RectTransform));
+            fillArea.transform.SetParent(go.transform, false);
+            RectTransform fart = fillArea.GetComponent<RectTransform>();
+            fart.anchorMin = new Vector2(0f, 0.25f); fart.anchorMax = new Vector2(1f, 0.75f); fart.offsetMin = new Vector2(6f, 0f); fart.offsetMax = new Vector2(-6f, 0f);
+
+            RectTransform fill = CreateRoundedPanel(fillArea.transform, "Fill", new Color(0.20f, 0.58f, 0.96f, 1f));
+            Stretch(fill, 0f, 0f, 0f, 0f);
+
+            var handleArea = new GameObject("HandleArea", typeof(RectTransform));
+            handleArea.transform.SetParent(go.transform, false);
+            RectTransform hart = handleArea.GetComponent<RectTransform>();
+            hart.anchorMin = Vector2.zero; hart.anchorMax = Vector2.one; hart.offsetMin = new Vector2(10f, 0f); hart.offsetMax = new Vector2(-10f, 0f);
+
+            RectTransform handle = CreateRoundedPanel(handleArea.transform, "Handle", Color.white);
+            handle.sizeDelta = new Vector2(20f, 20f);
+
+            slider.fillRect = fill;
+            slider.handleRect = handle;
+            slider.targetGraphic = handle.GetComponent<Image>();
+            slider.direction = Slider.Direction.LeftToRight;
+            return slider;
         }
 
         #endregion

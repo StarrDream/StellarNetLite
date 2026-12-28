@@ -12,7 +12,7 @@ namespace StellarNet.Lite.Editor
     /// </summary>
     public static class StellarNetSampleBuilder
     {
-        public static bool LaunchPureCSharpConsoleServer(out string info)
+        public static bool LaunchPureCSharpConsoleServer(out string info, string servicesProfile = "all", string transport = "kcp")
         {
             string pkgRoot = Path.GetFullPath("Packages/com.starrdream.stellarnet");
             string batPath = Path.Combine(pkgRoot, "ServerTemplate~", "RunServer.bat");
@@ -23,15 +23,76 @@ namespace StellarNet.Lite.Editor
                 return false;
             }
 
+            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? "all" : servicesProfile.Trim();
+            string args = $"--transport {transport} --services {profile}";
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = batPath,
+                Arguments = args,
                 WorkingDirectory = Path.GetDirectoryName(batPath),
                 UseShellExecute = true
             });
-            info = "已启动纯 C# (.NET 8) 控制台服务端: " + batPath;
+            info = $"已按需启动纯 C# 控制台服务端 ({args})";
             Debug.Log("[StellarNetSampleBuilder] " + info);
             return true;
+        }
+
+        /// <summary>
+        /// 按需构建独立纯 C# (.NET 8) 控制台服务端可执行程序（仅启用勾选的服务模块，生成专属启动脚本与 Release 产物）。
+        /// </summary>
+        public static bool BuildOnDemandConsoleServer(string outputDir, string servicesProfile, string transport, out string message)
+        {
+            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? "all" : servicesProfile.Trim();
+            ServerExport.ServerExportResult exp = ServerExport.ServerExporter.ExportServerProject(outputDir);
+            if (!exp.Success)
+            {
+                message = "导出服务端失败: " + exp.Message;
+                return false;
+            }
+
+            string csproj = Path.Combine(exp.OutputDirectory, "ServerHost", "StellarNet.ServerHost.csproj");
+            string publishDir = Path.Combine(exp.OutputDirectory, "Publish");
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "dotnet",
+                Arguments = $"publish \"{csproj}\" -c Release -o \"{publishDir}\" --nologo",
+                WorkingDirectory = exp.OutputDirectory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            try
+            {
+                using (var proc = System.Diagnostics.Process.Start(psi))
+                {
+                    string stdOut = proc.StandardOutput.ReadToEnd();
+                    string stdErr = proc.StandardError.ReadToEnd();
+                    proc.WaitForExit(120000);
+                    if (proc.ExitCode != 0)
+                    {
+                        message = $"dotnet publish 失败 (Exit={proc.ExitCode}): {stdErr}\n{stdOut}";
+                        Debug.LogError("[StellarNetSampleBuilder] " + message);
+                        return false;
+                    }
+                }
+
+                string startBat = Path.Combine(publishDir, "StartServer.bat");
+                File.WriteAllText(startBat,
+                    $"@echo off\r\nchcp 65001 >nul\r\n\"%~dp0StellarNet.ServerHost.exe\" --transport {transport} --services {profile} --config-dir \"%~dp0..\\Config\" %*\r\npause\r\n",
+                    new System.Text.UTF8Encoding(false));
+
+                message = $"按需构建成功 (services={profile}): {startBat}";
+                Debug.Log("[StellarNetSampleBuilder] " + message);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "调用 dotnet publish 异常: " + ex.Message;
+                Debug.LogError("[StellarNetSampleBuilder] " + message);
+                return false;
+            }
         }
 
         public static bool BuildStateSyncDemo(out string outputExePath)

@@ -501,18 +501,44 @@ namespace StellarNet.Lite.Editor.ControlCenter
         {
             AddSectionHeader("纯 C# (.NET 8) 控制台服务端与零断线热更新", "一键启动本地控制台服、导出独立发布包、在线推送 ALC 热更 DLL 与原子重载配置");
 
-            var runCard = CreateCard("1. 纯 C# 控制台服务端与导出");
-            var outDirField = new TextField("服务端导出目录") { value = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ServerBuild")) };
+            var runCard = CreateCard("1. 按需勾选服务模块并启动 / 构建纯 C# (.NET 8) 控制台服务端");
+            var outDirField = new TextField("服务端构建输出目录") { value = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ServerBuild")) };
+            var tgStateSync = new Toggle("启用 StateSync 状态同步广场 (:7785)") { value = true };
+            var tgLockstep = new Toggle("启用 Lockstep 帧同步闯关竞技场 (:7780)") { value = true };
+            var tgHttp = new Toggle("启用 HTTP 弱联网与数据库接口 (:18080)") { value = true };
+            var tgCore = new Toggle("启用 Core 主服与 ALC 热更管理 (:7777 / :18090)") { value = true };
+            var trDrop = new PopupField<string>("传输协议", new List<string> { "kcp", "tcp" }, 0);
+
             runCard.Add(outDirField);
+            runCard.Add(tgStateSync);
+            runCard.Add(tgLockstep);
+            runCard.Add(tgHttp);
+            runCard.Add(tgCore);
+            runCard.Add(trDrop);
+
+            Func<string> buildProfile = () =>
+            {
+                var list = new List<string>();
+                if (tgStateSync.value) list.Add("statesync");
+                if (tgLockstep.value) list.Add("lockstep");
+                if (tgHttp.value) list.Add("http");
+                if (tgCore.value) list.Add("core");
+                return list.Count == 4 || list.Count == 0 ? "all" : string.Join(",", list);
+            };
 
             var row = CreateRow();
             row.style.marginTop = 8f;
-            row.Add(CreateAccentButton("一键启动纯 C# 控制台服", AccentGreen, () =>
+            row.Add(CreateAccentButton("按所选模块启动控制台", AccentGreen, () =>
             {
-                bool ok = StellarNetSampleBuilder.LaunchPureCSharpConsoleServer(out string info);
+                bool ok = StellarNetSampleBuilder.LaunchPureCSharpConsoleServer(out string info, buildProfile(), trDrop.value);
                 SetBanner(info, ok);
             }));
-            row.Add(CreateAccentButton("导出独立 .NET 8 服务端工程", AccentBlue, () =>
+            row.Add(CreateAccentButton("按所选模块构建独立 .exe (dotnet publish)", AccentBlue, () =>
+            {
+                bool ok = StellarNetSampleBuilder.BuildOnDemandConsoleServer(outDirField.value, buildProfile(), trDrop.value, out string msg);
+                SetBanner(msg, ok);
+            }));
+            row.Add(CreateAccentButton("仅导出 .NET 8 源码工程", BgCardSubtle, () =>
             {
                 ServerExportResult res = ServerExporter.ExportServerProject(outDirField.value);
                 SetBanner(res.Success ? $"导出成功: {res.OutputDirectory}" : res.Message, res.Success);

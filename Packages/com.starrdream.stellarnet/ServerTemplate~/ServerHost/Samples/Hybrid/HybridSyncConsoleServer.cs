@@ -30,7 +30,7 @@ namespace StellarNet.ServerHost.Samples.Hybrid
 
         [Serializable] private sealed class PlazaJoinDto { public string Account = string.Empty; public string Skin = string.Empty; }
         [Serializable] private sealed class PlazaWelcomeDto { public int EntityId; public float AoiRadius; }
-        [Serializable] private sealed class PlazaMoveDto { public float X; public float Z; public float Yaw; public byte AnimState; public string BubbleText = string.Empty; }
+        [Serializable] private sealed class PlazaMoveDto { public float X; public float Z; public float VelX; public float VelZ; public float Yaw; public byte AnimState; public string BubbleText = string.Empty; }
         [Serializable] private sealed class PlazaChatDto { public string Sender = string.Empty; public string Text = string.Empty; }
 
         [Serializable]
@@ -40,6 +40,8 @@ namespace StellarNet.ServerHost.Samples.Hybrid
             public string Account;
             public bool IsBot;
             public byte[] QuantizedState;
+            public float VelX;
+            public float VelZ;
             public byte AnimState;
             public string BubbleText;
         }
@@ -61,6 +63,8 @@ namespace StellarNet.ServerHost.Samples.Hybrid
             public string Account;
             public bool IsBot;
             public NetVector3 Position;
+            public float VelX;
+            public float VelZ;
             public float Yaw;
             public byte AnimState;
             public string BubbleText = string.Empty;
@@ -139,7 +143,7 @@ namespace StellarNet.ServerHost.Samples.Hybrid
         {
             double lastTickSec = _clock.Elapsed.TotalSeconds;
             double nextTickMs = 0;
-            const double stepMs = 50.0; // 20Hz StateSync
+            const double stepMs = 33.333; // 30Hz 低延迟 StateSync 广播
 
             while (_running)
             {
@@ -179,29 +183,12 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                         float distSq = dx * dx + dz * dz;
                         if (distSq < 0.16f || nowSec >= bot.BotNextDecisionSec)
                         {
+                            // Bot 仅作为场景环境漫步角色，不主动触发打招呼/对话等互动
                             bot.BotMoving = false;
+                            bot.VelX = 0f;
+                            bot.VelZ = 0f;
+                            bot.AnimState = 0; // Idle
                             bot.BotNextDecisionSec = nowSec + 1.8 + _rng.NextDouble() * 2.5;
-                            double roll = _rng.NextDouble();
-                            if (roll < 0.38)
-                            {
-                                FaceNearestHumanLocked(bot);
-                                bot.AnimState = 2; // Wave
-                                bot.BotEmoteUntilSec = nowSec + 2.1;
-                                bot.BubbleText = "Hi!";
-                                bot.BubbleExpireSec = nowSec + 2.1;
-                            }
-                            else if (roll < 0.62)
-                            {
-                                FaceNearestHumanLocked(bot);
-                                bot.AnimState = 3; // Talk
-                                bot.BotEmoteUntilSec = nowSec + 2.8;
-                                bot.BubbleText = "Nice plaza!";
-                                bot.BubbleExpireSec = nowSec + 2.6;
-                            }
-                            else
-                            {
-                                bot.AnimState = 0; // Idle
-                            }
                         }
                         else
                         {
@@ -212,6 +199,8 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                                 Math.Clamp(bot.Position.X + nx * 2.8f * dt, -7.8f, 7.8f),
                                 0f,
                                 Math.Clamp(bot.Position.Z + nz * 2.8f * dt, -4.6f, 4.6f));
+                            bot.VelX = nx * 2.8f;
+                            bot.VelZ = nz * 2.8f;
                             bot.Yaw = (float)(Math.Atan2(nx, nz) * (180.0 / Math.PI));
                             bot.AnimState = 1; // Walk
                         }
@@ -219,6 +208,8 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                     else
                     {
                         bot.AnimState = 0;
+                        bot.VelX = 0f;
+                        bot.VelZ = 0f;
                         if (nowSec >= bot.BotNextDecisionSec)
                         {
                             bot.WaypointX = (float)(_rng.NextDouble() * 14.0 - 7.0);
@@ -256,6 +247,8 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                             Account = target.Account,
                             IsBot = target.IsBot,
                             QuantizedState = EncodeQuantized(target),
+                            VelX = target.VelX,
+                            VelZ = target.VelZ,
                             AnimState = target.AnimState,
                             BubbleText = nowSec < target.BubbleExpireSec ? target.BubbleText : string.Empty
                         });
@@ -383,6 +376,8 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                     if (mv != null)
                     {
                         mp.Position = new NetVector3(mv.X, 0f, mv.Z);
+                        mp.VelX = mv.VelX;
+                        mp.VelZ = mv.VelZ;
                         mp.Yaw = mv.Yaw;
                         mp.AnimState = mv.AnimState;
                         if (!string.IsNullOrEmpty(mv.BubbleText))

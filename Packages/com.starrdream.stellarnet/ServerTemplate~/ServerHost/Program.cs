@@ -30,6 +30,12 @@ namespace StellarNet.ServerHost
         {
             string transportName = GetArg(args, "--transport", "kcp").ToLowerInvariant();
             bool useKcp = transportName != "tcp";
+            string servicesArg = GetArg(args, "--services", "all").ToLowerInvariant();
+            bool enableAll = servicesArg == "all" || string.IsNullOrWhiteSpace(servicesArg);
+            bool enableCore = enableAll || servicesArg.Contains("core");
+            bool enableHttp = enableAll || servicesArg.Contains("http");
+            bool enableLockstep = enableAll || servicesArg.Contains("lockstep");
+            bool enableStateSync = enableAll || servicesArg.Contains("statesync") || servicesArg.Contains("hybrid");
             string configDir = ResolveConfigDir(GetArg(args, "--config-dir", string.Empty));
             string hotfixDll = GetArg(args, "--hotfix-dll", Path.Combine(AppContext.BaseDirectory, "Hotfix", "StellarNet.ServerHotfix.dll"));
 
@@ -65,54 +71,73 @@ namespace StellarNet.ServerHost
             DatabaseConfig dbConfig = LoadDatabaseConfig(configDir, dbOverride, dataDir);
             using DatabaseDemoService dbService = DatabaseDemoService.ConnectAsync(dbConfig).GetAwaiter().GetResult();
 
-            // 3. 启动主服 StellarNetServerContext (支持热更 DLL + Admin)
+            // 3. 按需启动主服 StellarNetServerContext (Core + ALC 热更 + Admin)
             NetConfig activeConfig = configStore.Current;
             if (corePortOverride.HasValue) activeConfig.Port = (ushort)corePortOverride.Value;
 
-            INetworkTransport transport = CreateTransport(useKcp);
-            using var serverContext = new StellarNetServerContext(
-                transport,
-                activeConfig,
-                name: $"StellarNetHost-{transportName.ToUpperInvariant()}",
-                ownsTransport: true);
+            StellarNetServerContext serverContext = null;
+            HotfixManager hotfixManager = null;
+            AdminHttpServer adminServer = null;
 
-            using var hotfixManager = new HotfixManager(serverContext);
-            using var adminServer = new AdminHttpServer(adminPort, serverContext, hotfixManager, configStore);
-
-            configStore.OnReloaded += (newConfig, version) =>
+            if (enableCore)
             {
-                NetLogger.LogInfo("ServerHost", $"检测到配置热更 v{version}: TickRate={newConfig.TickRate}, MaxConnections={newConfig.MaxConnections}");
-            };
+                INetworkTransport transport = CreateTransport(useKcp);
+                serverContext = new StellarNetServerContext(
+                    transport,
+                    activeConfig,
+                    name: $"StellarNetHost-{transportName.ToUpperInvariant()}",
+                    ownsTransport: true);
 
-            if (!GeneratedRegistryHub.TryGetMessageMetaMaps(out _, out _))
-            {
-                GeneratedRegistryHub.RegisterMessageMeta(
-                    new Dictionary<Type, NetMessageMeta>(),
-                    new Dictionary<int, Type>());
-            }
+                hotfixManager = new HotfixManager(serverContext);
+                adminServer = new AdminHttpServer(adminPort, serverContext, hotfixManager, configStore);
 
-            serverContext.Start();
-
-            if (File.Exists(hotfixDll))
-            {
-                HotfixSwapResult initialHotfix = hotfixManager.LoadFromFile(hotfixDll);
-                if (!initialHotfix.Success)
+                configStore.OnReloaded += (newConfig, version) =>
                 {
-                    NetLogger.LogWarning("ServerHost", $"初始热更包加载失败: {initialHotfix.Error}");
+                    NetLogger.LogInfo("ServerHost", $"检测到配置热更 v{version}: TickRate={newConfig.TickRate}, MaxConnections={newConfig.MaxConnections}");
+                };
+
+                if (!GeneratedRegistryHub.TryGetMessageMetaMaps(out _, out _))
+                {
+                    GeneratedRegistryHub.RegisterMessageMeta(
+                        new Dictionary<Type, NetMessageMeta>(),
+                        new Dictionary<int, Type>());
                 }
+
+                serverContext.Start();
+
+                if (File.Exists(hotfixDll))
+                {
+                    HotfixSwapResult initialHotfix = hotfixManager.LoadFromFile(hotfixDll);
+                    if (!initialHotfix.Success)
+                    {
+                        NetLogger.LogWarning("ServerHost", $"初始热更包加载失败: {initialHotfix.Error}");
+                    }
+                }
+
+                adminServer.Start();
             }
 
-            adminServer.Start();
+            // 4. 按需启动各同步模式服务端 (HTTP 弱联网 / Lockstep 帧同步 / StateSync 状态同步)
+            HttpWeakNetDemoServer httpDemoServer = null;
+            if (enableHttp)
+            {
+                httpDemoServer = new HttpWeakNetDemoServer(dbService, httpPort, "127.0.0.1");
+                httpDemoServer.Start();
+            }
 
-            // 4. 启动三大业务演示例子服务端（HTTP 弱联网 + Lockstep 闭环竞技场 + HybridSync 世界广场）
-            using var httpDemoServer = new HttpWeakNetDemoServer(dbService, httpPort, "127.0.0.1");
-            httpDemoServer.Start();
+            LockstepArenaConsoleServer lockstepServer = null;
+            if (enableLockstep)
+            {
+                lockstepServer = new LockstepArenaConsoleServer(dbService, (ushort)lockstepPort, useKcp);
+                lockstepServer.Start();
+            }
 
-            using var lockstepServer = new LockstepArenaConsoleServer(dbService, (ushort)lockstepPort, useKcp);
-            lockstepServer.Start();
-
-            using var hybridPlazaServer = new HybridSyncConsoleServer((ushort)hybridPort, useKcp);
-            hybridPlazaServer.Start();
+            HybridSyncConsoleServer stateSyncServer = null;
+            if (enableStateSync)
+            {
+                stateSyncServer = new HybridSyncConsoleServer((ushort)hybridPort, useKcp);
+                stateSyncServer.Start();
+            }
 
             using var exitSignal = new ManualResetEventSlim(false);
             Console.CancelKeyPress += (_, e) =>
@@ -121,15 +146,27 @@ namespace StellarNet.ServerHost
                 exitSignal.Set();
             };
 
-            PrintBanner(transportName, activeConfig.Port, lockstepPort, hybridPort, httpPort, adminPort, dbService.Provider.ProviderName);
+            PrintBanner(transportName, servicesArg, enableCore ? activeConfig.Port : (ushort)0, enableLockstep ? lockstepPort : 0, enableStateSync ? hybridPort : 0, enableHttp ? httpPort : 0, enableCore ? adminPort : 0, dbService.Provider.ProviderName);
 
-            if (!Console.IsInputRedirected)
+            try
             {
-                RunInteractiveConsole(serverContext, hotfixManager, configStore, dbService, lockstepServer, hybridPlazaServer, exitSignal);
+                if (!Console.IsInputRedirected)
+                {
+                    RunInteractiveConsole(serverContext, hotfixManager, configStore, dbService, lockstepServer, stateSyncServer, exitSignal);
+                }
+                else
+                {
+                    exitSignal.Wait();
+                }
             }
-            else
+            finally
             {
-                exitSignal.Wait();
+                stateSyncServer?.Dispose();
+                lockstepServer?.Dispose();
+                httpDemoServer?.Dispose();
+                adminServer?.Dispose();
+                hotfixManager?.Dispose();
+                serverContext?.Dispose();
             }
 
             NetLogger.LogInfo("ServerHost", "正在优雅关闭纯 C# 控制台服务端并落盘所有脏数据...");
@@ -138,22 +175,23 @@ namespace StellarNet.ServerHost
 
         private static void PrintBanner(
             string transport,
+            string servicesProfile,
             ushort corePort,
             int lockstepPort,
-            int hybridPort,
+            int stateSyncPort,
             int httpPort,
             int adminPort,
             string dbProvider)
         {
             Console.WriteLine("======================================================================");
-            Console.WriteLine("  StellarNet Lite 2.0 — Pure C# (.NET 8) Console Server Ready!");
+            Console.WriteLine($"  StellarNet Lite 2.0 — Pure C# Console Server (Profile: {servicesProfile})");
             Console.WriteLine("======================================================================");
             Console.WriteLine($"  [Database]     Provider : {dbProvider}");
-            Console.WriteLine($"  [Core Server]  {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{corePort}   (Hotfix + Config Reload)");
-            Console.WriteLine($"  [Lockstep]     {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepPort}   (3D Fix64 Arena Loop)");
-            Console.WriteLine($"  [HybridPlaza]  {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{hybridPort}   (StateSync 2.0 AOI + 28B)");
-            Console.WriteLine($"  [HTTP WeakNet] HTTP     : http://127.0.0.1:{httpPort}/api/demo/*");
-            Console.WriteLine($"  [Admin Hotfix] HTTP     : http://127.0.0.1:{adminPort}/admin/status");
+            if (corePort > 0) Console.WriteLine($"  [Core Server]  {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{corePort}   (Hotfix + Config Reload)");
+            if (lockstepPort > 0) Console.WriteLine($"  [Lockstep]     {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepPort}   (3D Fix64 Stage-Clear Arena)");
+            if (stateSyncPort > 0) Console.WriteLine($"  [StateSync]    {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{stateSyncPort}   (30Hz AOI + 28B + Velocity)");
+            if (httpPort > 0) Console.WriteLine($"  [HTTP WeakNet] HTTP     : http://127.0.0.1:{httpPort}/api/demo/*");
+            if (adminPort > 0) Console.WriteLine($"  [Admin Hotfix] HTTP     : http://127.0.0.1:{adminPort}/admin/status");
             Console.WriteLine("----------------------------------------------------------------------");
             Console.WriteLine("  Commands: help | status | db-demo | leaderboard | reload-config | hotfix <dll> | quit");
             Console.WriteLine("======================================================================");
@@ -259,7 +297,11 @@ namespace StellarNet.ServerHost
 
                 if (trimmed.Equals("status", StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.WriteLine($"Core Sessions={serverContext.App.Sessions.Count}, Lockstep Online={lockstepServer.OnlinePlayerCount} (Phase={lockstepServer.CurrentPhase}), HybridPlaza Online={hybridServer.OnlineCount}, DB={dbService.Provider.ProviderName}, Hotfix={hotfixManager.CurrentVersion} (Gen={hotfixManager.CurrentGeneration})");
+                    int coreSessions = serverContext != null ? serverContext.App.Sessions.Count : 0;
+                    int lsOnline = lockstepServer != null ? lockstepServer.OnlinePlayerCount : 0;
+                    int ssOnline = hybridServer != null ? hybridServer.OnlineCount : 0;
+                    string hfVer = hotfixManager != null ? $"{hotfixManager.CurrentVersion} (Gen={hotfixManager.CurrentGeneration})" : "disabled";
+                    Console.WriteLine($"Core={coreSessions}, Lockstep={lsOnline}, StateSync={ssOnline}, DB={dbService.Provider.ProviderName}, Hotfix={hfVer}");
                     continue;
                 }
 
@@ -290,6 +332,7 @@ namespace StellarNet.ServerHost
 
                 if (trimmed.StartsWith("hotfix ", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (hotfixManager == null) { Console.WriteLine("Core Hotfix 模块未启用 (请勿在 --services 中排除 core)"); continue; }
                     string dllPath = trimmed.Substring("hotfix ".Length).Trim().Trim('"');
                     HotfixSwapResult res = hotfixManager.LoadFromFile(dllPath);
                     Console.WriteLine(res.Success

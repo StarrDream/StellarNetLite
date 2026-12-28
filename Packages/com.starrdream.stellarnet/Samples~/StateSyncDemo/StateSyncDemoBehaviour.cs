@@ -53,9 +53,9 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         // ==================== StateSync 2.0 协议 DTO (对接 :7785) ====================
         [Serializable] private sealed class PlazaJoinDto { public string Account; public string Skin; }
         [Serializable] private sealed class PlazaWelcomeDto { public int EntityId; public float AoiRadius; }
-        [Serializable] private sealed class PlazaMoveDto { public float X; public float Z; public float Yaw; public byte AnimState; public string BubbleText; }
+        [Serializable] private sealed class PlazaMoveDto { public float X; public float Z; public float VelX; public float VelZ; public float Yaw; public byte AnimState; public string BubbleText; }
         [Serializable] private sealed class PlazaChatDto { public string Sender; public string Text; }
-        [Serializable] private sealed class PlazaEntitySnapDto { public int EntityId; public string Account; public bool IsBot; public byte[] QuantizedState; public byte AnimState; public string BubbleText; }
+        [Serializable] private sealed class PlazaEntitySnapDto { public int EntityId; public string Account; public bool IsBot; public byte[] QuantizedState; public float VelX; public float VelZ; public byte AnimState; public string BubbleText; }
         [Serializable] private sealed class PlazaSnapshotBatchDto { public int ServerTick; public int VisibleCount; public int TotalOnline; public int BotCount; public List<PlazaEntitySnapDto> Entities = new List<PlazaEntitySnapDto>(); }
 
         private sealed class AvatarActor
@@ -73,6 +73,7 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
 
             public Vector3 Position;
             public Vector3 TargetPosition;
+            public Vector3 RemoteVelocity;
             public float Yaw;
             public Quaternion TargetRotation = Quaternion.identity;
             public byte AnimState; // 0=Idle, 1=Walk, 2=Wave, 3=Talk
@@ -92,6 +93,8 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             public string Account;
             public bool IsBot;
             public NetVector3 Pos;
+            public float VelX;
+            public float VelZ;
             public float Yaw;
             public byte AnimState;
             public string BubbleText = string.Empty;
@@ -134,6 +137,8 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         private int _nextBotId = 500;
         private int _syncedBotCount;
         private float _moveSendAccum;
+        private Vector3 _lastSentVel;
+        private byte _lastSentAnim;
         private string _pendingBubbleToSync = string.Empty;
         private int _aoiVisibleCount = 1;
         private int _aoiTotalCount = 1;
@@ -429,32 +434,18 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                     if (dist < 0.35f || bot.BotDecisionTimer <= 0f)
                     {
                         bot.BotMoving = false;
+                        bot.VelX = 0f;
+                        bot.VelZ = 0f;
                         bot.BotDecisionTimer = UnityEngine.Random.Range(1.8f, 4.0f);
-                        float roll = UnityEngine.Random.value;
-                        if (roll < 0.38f)
-                        {
-                            bot.AnimState = 2;
-                            bot.BotEmoteUntil = Time.time + 2.1f;
-                            bot.BubbleText = T("你好!", "Hi!");
-                            bot.BubbleExpireAt = Time.time + 2.1f;
-                        }
-                        else if (roll < 0.62f)
-                        {
-                            bot.AnimState = 3;
-                            bot.BotEmoteUntil = Time.time + 2.8f;
-                            bot.BubbleText = T("广场真热闹!", "Nice plaza!");
-                            bot.BubbleExpireAt = Time.time + 2.6f;
-                        }
-                        else
-                        {
-                            bot.AnimState = 0;
-                        }
+                        bot.AnimState = 0;
                     }
                     else
                     {
                         Vector3 dir = diff / dist;
                         cur += dir * (2.8f * dt);
                         bot.Pos = new NetVector3(Mathf.Clamp(cur.x, -7.8f, 7.8f), 0f, Mathf.Clamp(cur.z, -4.6f, 4.6f));
+                        bot.VelX = dir.x * 2.8f;
+                        bot.VelZ = dir.z * 2.8f;
                         bot.Yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
                         bot.AnimState = 1;
                     }
@@ -462,6 +453,8 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 else
                 {
                     bot.AnimState = 0;
+                    bot.VelX = 0f;
+                    bot.VelZ = 0f;
                     if (bot.BotDecisionTimer <= 0f)
                     {
                         bot.BotWaypoint = PickRandomPlazaPoint();
@@ -496,27 +489,11 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                     float dist = toTarget.magnitude;
                     if (dist < 0.35f || bot.BotDecisionTimer <= 0f)
                     {
+                        // Bot 仅作场景漫步，不参与互动或主动发表情气泡
                         bot.BotMoving = false;
                         bot.BotDecisionTimer = UnityEngine.Random.Range(1.8f, 4.2f);
-                        // 停下来时有 55% 概率面向玩家摆手打招呼或交谈互动！
-                        float roll = UnityEngine.Random.value;
-                        if (roll < 0.35f)
-                        {
-                            FaceLocalPlayer(bot);
-                            TriggerEmote(bot, 2);
-                            ShowBubble(bot, T("👋 嗨，你好!", "👋 Hey there!"), 2.2f);
-                        }
-                        else if (roll < 0.55f)
-                        {
-                            FaceLocalPlayer(bot);
-                            TriggerEmote(bot, 3);
-                            ShowBubble(bot, T("💬 广场真热闹!", "💬 Nice plaza!"), 2.6f);
-                        }
-                        else
-                        {
-                            bot.AnimState = 0;
-                            ApplyActorAnimation(bot, 0);
-                        }
+                        bot.AnimState = 0;
+                        ApplyActorAnimation(bot, 0);
                     }
                     else
                     {
@@ -634,19 +611,28 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             _localActor.Root.transform.rotation = Quaternion.Slerp(_localActor.Root.transform.rotation, Quaternion.Euler(0f, _localActor.Yaw, 0f), Mathf.Clamp01(dt * 14f));
             UpdateActorWorldUi(_localActor);
 
-            // 20Hz 上报 StateSync 坐标与动画状态
+            // 30Hz 高频上报 + 速度/动画突变立即触发推送（消除双端滞后感！）
             if (_onlineConnected && _transport != null)
             {
+                Vector3 curVel = moving ? inputDir * 4.4f : Vector3.zero;
+                bool urgentChange = (_localActor.AnimState != _lastSentAnim)
+                    || ((curVel - _lastSentVel).sqrMagnitude > 0.5f)
+                    || !string.IsNullOrEmpty(_pendingBubbleToSync);
+
                 _moveSendAccum += dt;
-                if (_moveSendAccum >= 0.05f)
+                if (urgentChange || _moveSendAccum >= 0.033f)
                 {
                     _moveSendAccum = 0f;
+                    _lastSentVel = curVel;
+                    _lastSentAnim = _localActor.AnimState;
                     string bub = _pendingBubbleToSync;
                     _pendingBubbleToSync = string.Empty;
                     SendClientPacket(MsgPlazaMove, new PlazaMoveDto
                     {
                         X = _localActor.Position.x,
                         Z = _localActor.Position.z,
+                        VelX = curVel.x,
+                        VelZ = curVel.z,
                         Yaw = _localActor.Yaw,
                         AnimState = _localActor.AnimState,
                         BubbleText = bub
@@ -661,9 +647,11 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
             {
                 AvatarActor r = kv.Value;
                 if (r.Root == null) continue;
-                r.Position = Vector3.Lerp(r.Position, r.TargetPosition, Mathf.Clamp01(dt * 14f));
+                // 速度外推预测 (Dead Reckoning) + 高响应平滑纠偏，大幅降低状态同步视觉延迟！
+                r.TargetPosition += r.RemoteVelocity * dt;
+                r.Position = Vector3.Lerp(r.Position, r.TargetPosition, Mathf.Clamp01(dt * 22f));
                 r.Root.transform.position = r.Position;
-                r.Root.transform.rotation = Quaternion.Slerp(r.Root.transform.rotation, r.TargetRotation, Mathf.Clamp01(dt * 14f));
+                r.Root.transform.rotation = Quaternion.Slerp(r.Root.transform.rotation, r.TargetRotation, Mathf.Clamp01(dt * 18f));
                 ApplyActorAnimation(r, r.AnimState);
                 UpdateActorWorldUi(r);
             }
@@ -735,6 +723,8 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                 if (mv != null)
                 {
                     mvRec.Pos = new NetVector3(mv.X, 0f, mv.Z);
+                    mvRec.VelX = mv.VelX;
+                    mvRec.VelZ = mv.VelZ;
                     mvRec.Yaw = mv.Yaw;
                     mvRec.AnimState = mv.AnimState;
                     if (!string.IsNullOrEmpty(mv.BubbleText)) { mvRec.BubbleText = mv.BubbleText; mvRec.BubbleExpireAt = Time.time + 2.4f; }
@@ -763,7 +753,7 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
         private void TickHostAoiSnapshots()
         {
             _hostSnapAccum += Time.deltaTime;
-            if (_hostSnapAccum < 0.05f || _hostByConn.Count == 0) return;
+            if (_hostSnapAccum < 0.033f || _hostByConn.Count == 0) return;
             _hostSnapAccum = 0f;
             _hostTick++;
 
@@ -788,6 +778,8 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                         Account = target.Account,
                         IsBot = target.IsBot,
                         QuantizedState = EncodeQuantized(target.EntityId, target.Pos, target.Yaw),
+                        VelX = target.VelX,
+                        VelZ = target.VelZ,
                         AnimState = target.AnimState,
                         BubbleText = Time.time < target.BubbleExpireAt ? target.BubbleText : string.Empty
                     });
@@ -855,6 +847,7 @@ namespace StellarNet.Lite.Samples.StateSyncDemo
                         _remoteActors[e.EntityId] = r;
                     }
                     r.TargetPosition = new Vector3(delta.Position.X, 0f, delta.Position.Z);
+                    r.RemoteVelocity = new Vector3(e.VelX, 0f, e.VelZ);
                     r.TargetRotation = new Quaternion(delta.Rotation.X, delta.Rotation.Y, delta.Rotation.Z, delta.Rotation.W);
                     r.AnimState = e.AnimState;
                     if (!string.IsNullOrEmpty(e.BubbleText)) ShowBubble(r, e.BubbleText, 1.5f);
