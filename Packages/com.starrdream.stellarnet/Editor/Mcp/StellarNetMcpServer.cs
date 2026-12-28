@@ -44,6 +44,12 @@ namespace StellarNet.Lite.Editor.Mcp
         private static CancellationTokenSource _cts;
         private static int _activePort;
         private static DateTime _startedUtc;
+        private static SynchronizationContext _mainSyncContext;
+        private static string _cachedUnityVersion = string.Empty;
+        private static string _cachedProductName = string.Empty;
+        private static volatile bool _cachedReadOnly;
+        private static volatile bool _cachedIsPlaying;
+        private static volatile bool _cachedIsCompiling;
 
         public static bool IsRunning
         {
@@ -51,15 +57,87 @@ namespace StellarNet.Lite.Editor.Mcp
         }
 
         public static int ActivePort => _activePort;
+        public static double UptimeSeconds => IsRunning ? Math.Max(0.0, (DateTime.UtcNow - _startedUtc).TotalSeconds) : 0.0;
         public static string LastError { get; private set; } = string.Empty;
         public static EditorMultiPlaySession MultiPlaySession => SharedMultiPlaySession;
 
+        /// <summary>
+        /// 供 Control Center MCP 面板在主线程直接测试执行任意 MCP 工具并写入审计日志。
+        /// </summary>
+        public static (bool Success, string FormattedJson, long ElapsedMs) InvokeToolForEditorUi(string toolName, string argsJson = "{}")
+        {
+            var sw = Stopwatch.StartNew();
+            if (!CheckPermission(toolName, out string deniedReason))
+            {
+                sw.Stop();
+                StellarNetMcpAuditLog.Record(toolName, allowed: false, success: false, sw.ElapsedMilliseconds, deniedReason);
+                string deniedJson = JsonConvert.SerializeObject(new { success = false, denied = true, error = deniedReason }, Formatting.Indented);
+                return (false, deniedJson, sw.ElapsedMilliseconds);
+            }
+
+            try
+            {
+                JObject args = string.IsNullOrWhiteSpace(argsJson) ? new JObject() : JObject.Parse(argsJson);
+                object result = DispatchToolOnMainThread(toolName, args);
+                sw.Stop();
+                StellarNetMcpAuditLog.Record(toolName, allowed: true, success: true, sw.ElapsedMilliseconds, "Editor UI Test OK");
+                return (true, JsonConvert.SerializeObject(result, Formatting.Indented), sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                StellarNetMcpAuditLog.Record(toolName, allowed: true, success: false, sw.ElapsedMilliseconds, ex.Message);
+                return (false, JsonConvert.SerializeObject(new { success = false, error = ex.Message }, Formatting.Indented), sw.ElapsedMilliseconds);
+            }
+        }
+
+        /// <summary>
+        /// 供 Control Center MCP 面板读取 Resource 预览内容。
+        /// </summary>
+        public static string ReadResourcePreviewForUi(string uri)
+        {
+            string pkgRoot = ServerExporter.ResolvePackageRootPath();
+            if (uri == "stellarnet://docs/skill")
+            {
+                string p = Path.Combine(pkgRoot, "Skills~", "SKILL.md");
+                return File.Exists(p) ? File.ReadAllText(p) : "SKILL.md not found";
+            }
+            if (uri == "stellarnet://docs/server-db")
+            {
+                string p = Path.Combine(pkgRoot, "Docs", "ServerAndDatabaseGuide.md");
+                if (!File.Exists(p)) p = Path.GetFullPath(Path.Combine(pkgRoot, "..", "..", "Docs", "ServerAndDatabaseGuide.md"));
+                return File.Exists(p) ? File.ReadAllText(p) : "ServerAndDatabaseGuide.md not found";
+            }
+            if (uri == "stellarnet://config/netconfig")
+            {
+                NetConfig cfg = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
+                return JsonConvert.SerializeObject(cfg, Formatting.Indented);
+            }
+            if (uri == "stellarnet://protocols/catalog")
+            {
+                var res = InvokeToolForEditorUi("stellarnet_list_protocols");
+                return res.FormattedJson;
+            }
+            return $"Unknown resource: {uri}";
+        }
+
         static StellarNetMcpServer()
         {
+            _mainSyncContext = SynchronizationContext.Current;
+            RefreshMainThreadCache();
             EditorApplication.update += PumpMainThreadQueue;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.quitting += OnEditorQuitting;
             if (StellarNetMcpSettings.AutoStart) Start();
+        }
+
+        private static void RefreshMainThreadCache()
+        {
+            _cachedUnityVersion = Application.unityVersion;
+            _cachedProductName = Application.productName;
+            _cachedReadOnly = StellarNetMcpSettings.ReadOnlyMode;
+            _cachedIsPlaying = EditorApplication.isPlaying;
+            _cachedIsCompiling = EditorApplication.isCompiling;
         }
 
         private static void OnEditorQuitting()
@@ -116,6 +194,7 @@ namespace StellarNet.Lite.Editor.Mcp
 
         private static void PumpMainThreadQueue()
         {
+            RefreshMainThreadCache();
             int processed = 0;
             while (processed < 32 && MainThreadQueue.TryDequeue(out Action action))
             {
@@ -134,6 +213,15 @@ namespace StellarNet.Lite.Editor.Mcp
                 try { tcs.TrySetResult(func()); }
                 catch (Exception ex) { tcs.TrySetException(ex); }
             });
+            try
+            {
+                _mainSyncContext?.Post(_ =>
+                {
+                    PumpMainThreadQueue();
+                    EditorApplication.QueuePlayerLoopUpdate();
+                }, null);
+            }
+            catch { }
             return tcs.Task;
         }
 
@@ -157,21 +245,26 @@ namespace StellarNet.Lite.Editor.Mcp
             {
                 if (path == "/health")
                 {
-                    var health = await RunOnMainThreadAsync(() => new
+                    var stats = StellarNetMcpAuditLog.GetStats();
+                    var health = new
                     {
                         status = "ok",
                         service = "StellarNetMCP",
-                        version = "2.1.0",
+                        version = "2.2.0",
                         toolCount = BuildToolDefinitions().Length,
                         capabilities = new[] { "tools", "resources", "prompts" },
-                        unityVersion = Application.unityVersion,
-                        projectName = Application.productName,
+                        unityVersion = _cachedUnityVersion,
+                        projectName = _cachedProductName,
+                        isPlaying = _cachedIsPlaying,
+                        isCompiling = _cachedIsCompiling,
                         port = _activePort,
-                        uptimeSeconds = (long)(DateTime.UtcNow - _startedUtc).TotalSeconds,
-                        readOnlyMode = StellarNetMcpSettings.ReadOnlyMode,
+                        uptimeSeconds = (long)UptimeSeconds,
+                        readOnlyMode = _cachedReadOnly,
                         multiPlayRunning = SharedMultiPlaySession.IsRunning,
+                        totalCalls = stats.Total,
+                        avgLatencyMs = Math.Round(stats.AvgMs, 2),
                         mcpEndpoint = $"http://127.0.0.1:{_activePort}/mcp"
-                    }, ct).ConfigureAwait(false);
+                    };
                     await WriteJsonAsync(ctx.Response, 200, health).ConfigureAwait(false);
                     return;
                 }

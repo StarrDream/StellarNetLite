@@ -52,6 +52,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private TabId _activeTab = TabId.Dashboard;
         private readonly Dictionary<TabId, Button> _navButtons = new Dictionary<TabId, Button>();
+        private StellarNetMcpPageView _mcpPageView;
         private ScrollView _contentHost;
         private Label _statusBannerLabel;
         private Label _sidebarMcpPill;
@@ -586,88 +587,19 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         #endregion
 
-        #region ==================== Tab 6: AI MCP & Skills ====================
+        #region ==================== Tab 6: AI MCP & Skills (UnitySkills 风格工作台) ====================
 
         private void BuildAiMcpTab()
         {
-            AddSectionHeader("AI MCP 自治通道与 Skills 知识库", "18 个 MCP Tools + Resources + Prompts，支持 Antigravity / Claude Code / Cursor / Codex 自主开发多人游戏");
-
-            var srvCard = CreateCard("MCP Server 服务状态与权限控制");
-            var portField = new IntegerField("本地监听端口 (127.0.0.1)") { value = StellarNetMcpSettings.Port };
-            var roToggle = new Toggle("只读保护模式 (ReadOnly — 禁止 AI 写入代码与配置)") { value = StellarNetMcpSettings.ReadOnlyMode };
-            var cgToggle = new Toggle("允许 AI 触发代码生成 (AllowCodeGen)") { value = StellarNetMcpSettings.AllowCodeGen };
-            var scToggle = new Toggle("允许 AI 生成业务脚手架 (AllowScaffold)") { value = StellarNetMcpSettings.AllowScaffold };
-            var cfgToggle = new Toggle("允许 AI 修改网络/数据库配置 (AllowConfigWrite)") { value = StellarNetMcpSettings.AllowConfigWrite };
-            var mpToggle = new Toggle("允许 AI 控制 Multi-Play 联调 (AllowMultiPlay)") { value = StellarNetMcpSettings.AllowMultiPlay };
-            var expToggle = new Toggle("允许 AI 导出服务端与构建 (AllowServerExport / Console)") { value = StellarNetMcpSettings.AllowServerExport };
-
-            roToggle.RegisterValueChangedCallback(e => StellarNetMcpSettings.ReadOnlyMode = e.newValue);
-            cgToggle.RegisterValueChangedCallback(e => StellarNetMcpSettings.AllowCodeGen = e.newValue);
-            scToggle.RegisterValueChangedCallback(e => StellarNetMcpSettings.AllowScaffold = e.newValue);
-            cfgToggle.RegisterValueChangedCallback(e => StellarNetMcpSettings.AllowConfigWrite = e.newValue);
-            mpToggle.RegisterValueChangedCallback(e => StellarNetMcpSettings.AllowMultiPlay = e.newValue);
-            expToggle.RegisterValueChangedCallback(e => { StellarNetMcpSettings.AllowServerExport = e.newValue; StellarNetMcpSettings.AllowBuildAndConsole = e.newValue; });
-
-            srvCard.Add(portField);
-            srvCard.Add(roToggle);
-            srvCard.Add(cgToggle);
-            srvCard.Add(scToggle);
-            srvCard.Add(cfgToggle);
-            srvCard.Add(mpToggle);
-            srvCard.Add(expToggle);
-
-            var row = CreateRow();
-            row.style.marginTop = 8f;
-            row.Add(CreateAccentButton("应用端口并重启 MCP", AccentGreen, () =>
+            AddSectionHeader("AI MCP 自治工作台与 Skills 中心", "参考 UnitySkills 交互布局：实时状态顶栏 + 25 项工具技能目录试跑 + 客户端一键配置 + 3 档安全策略 + 审计统计");
+            if (_mcpPageView == null)
             {
-                StellarNetMcpSettings.Port = portField.value;
-                bool ok = StellarNetMcpServer.Restart();
-                SetBanner(ok ? $"MCP Server 已重启于 {StellarNetMcpSettings.EndpointUrl}" : StellarNetMcpServer.LastError, ok);
-            }));
-            row.Add(CreateAccentButton("复制 MCP JSON 配置", AccentBlue, () =>
-            {
-                EditorGUIUtility.systemCopyBuffer = StellarNetMcpSettings.BuildMcpJsonSnippet();
-                SetBanner("已复制 MCP JSON 配置到剪贴板!", true);
-            }));
-            srvCard.Add(row);
-            _contentHost.Add(srvCard);
-
-            // Skills 一键安装卡片
-            var skillCard = CreateCard("一键安装 StellarNet 2.0 完整 AI Skills（含 4 份专项实战参考指南）");
-            var srow = CreateRow();
-            srow.Add(CreateAccentButton("安装到 Antigravity", AccentPurple, () => InstallSkill("antigravity")));
-            srow.Add(CreateAccentButton("安装到 Claude Code", AccentBlue, () => InstallSkill("claude")));
-            srow.Add(CreateAccentButton("安装到 Cursor", AccentGreen, () => InstallSkill("cursor")));
-            srow.Add(CreateAccentButton("安装到 Codex", AccentAmber, () => InstallSkill("codex")));
-            skillCard.Add(srow);
-            _contentHost.Add(skillCard);
-
-            // 审计日志
-            var logCard = CreateCard("最近 MCP 调用审计日志");
-            var entries = StellarNetMcpAuditLog.GetSnapshot(12);
-            if (entries.Count == 0)
-            {
-                var empty = new Label("暂无 MCP 调用记录。AI 通过 http://127.0.0.1:8095/mcp 调用后将实时记录在此。");
-                empty.style.color = TextMuted;
-                logCard.Add(empty);
+                _mcpPageView = new StellarNetMcpPageView(SetBanner);
             }
-            else
-            {
-                foreach (var e in entries)
-                {
-                    var line = new Label($"[{e.TimestampUtc}] {e.ToolName}  |  {(e.Success ? "OK" : "DENIED/ERR")} ({e.DurationMs}ms)  —  {e.Summary}");
-                    line.style.fontSize = 11f;
-                    line.style.color = e.Success ? new Color(0.62f, 0.88f, 0.72f) : new Color(0.96f, 0.56f, 0.52f);
-                    logCard.Add(line);
-                }
-            }
-            _contentHost.Add(logCard);
-        }
-
-        private void InstallSkill(string target)
-        {
-            var r = StellarNetMcpSettings.InstallSkillToProject(target);
-            SetBanner(r.Message, r.Success);
+            var host = new VisualElement();
+            host.style.flexGrow = 1f;
+            _contentHost.Add(host);
+            _mcpPageView.Mount(host);
         }
 
         #endregion

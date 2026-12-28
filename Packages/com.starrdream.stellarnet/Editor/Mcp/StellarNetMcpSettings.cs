@@ -79,6 +79,37 @@ namespace StellarNet.Lite.Editor.Mcp
         public static string HealthUrl => $"http://127.0.0.1:{Port}/health";
 
         /// <summary>
+        /// 返回指定 AI 客户端在当前 Unity 工程中的 Skill 目标完整路径。
+        /// </summary>
+        public static string GetSkillDestinationPath(string targetClient)
+        {
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string relativeDest;
+            switch ((targetClient ?? string.Empty).ToLowerInvariant())
+            {
+                case "antigravity":
+                    relativeDest = Path.Combine(".agent", "skills", "stellarnet-v2", "SKILL.md");
+                    break;
+                case "claude":
+                    relativeDest = Path.Combine(".claude", "skills", "stellarnet-v2", "SKILL.md");
+                    break;
+                case "cursor":
+                    relativeDest = Path.Combine(".cursor", "rules", "stellarnet-v2.mdc");
+                    break;
+                default:
+                    relativeDest = Path.Combine(".codex", "skills", "stellarnet-v2", "SKILL.md");
+                    break;
+            }
+            return Path.Combine(projectRoot, relativeDest);
+        }
+
+        public static bool IsSkillInstalled(string targetClient)
+        {
+            string path = GetSkillDestinationPath(targetClient);
+            return File.Exists(path);
+        }
+
+        /// <summary>
         /// 生成标准 MCP 客户端配置 JSON 片段（兼容 Antigravity / Claude Code / Cursor / Codex）。
         /// </summary>
         public static string BuildMcpJsonSnippet()
@@ -91,6 +122,32 @@ namespace StellarNet.Lite.Editor.Mcp
                    "    }\n" +
                    "  }\n" +
                    "}";
+        }
+
+        public static string BuildCurlTestSnippet()
+        {
+            return $"curl -s {HealthUrl}\n\n" +
+                   $"curl -s -X POST {EndpointUrl} \\\n" +
+                   "  -H \"Content-Type: application/json\" \\\n" +
+                   "  -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}'";
+        }
+
+        /// <summary>
+        /// 一键写入或合并 .mcp.json 到当前 Unity 工程根目录，方便 Claude Code / Cursor 自动发现。
+        /// </summary>
+        public static (bool Success, string Message) WriteProjectMcpJson()
+        {
+            try
+            {
+                string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                string mcpFile = Path.Combine(projectRoot, ".mcp.json");
+                File.WriteAllText(mcpFile, BuildMcpJsonSnippet(), new UTF8Encoding(false));
+                return (true, $"已写入项目 MCP 配置: {mcpFile}");
+            }
+            catch (Exception ex)
+            {
+                return (false, "写入 .mcp.json 失败: " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -223,6 +280,26 @@ namespace StellarNet.Lite.Editor.Mcp
             lock (LockObj)
             {
                 Entries.Clear();
+            }
+        }
+
+        public static (int Total, int Succeeded, int Denied, int Failed, double AvgMs) GetStats()
+        {
+            lock (LockObj)
+            {
+                int total = Entries.Count;
+                if (total == 0) return (0, 0, 0, 0, 0.0);
+                int ok = 0, denied = 0, failed = 0;
+                long sumMs = 0;
+                for (int i = 0; i < Entries.Count; i++)
+                {
+                    McpAuditEntry e = Entries[i];
+                    sumMs += e.DurationMs;
+                    if (!e.Allowed) denied++;
+                    else if (e.Success) ok++;
+                    else failed++;
+                }
+                return (total, ok, denied, failed, sumMs / (double)total);
             }
         }
     }
