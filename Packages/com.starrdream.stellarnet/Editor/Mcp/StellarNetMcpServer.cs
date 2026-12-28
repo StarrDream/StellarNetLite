@@ -194,7 +194,7 @@ namespace StellarNet.Lite.Editor.Mcp
                 string modeTag = isAutoPool
                     ? $"自动端口池 {StellarNetMcpSettings.DefaultPortRangeStart}-{StellarNetMcpSettings.DefaultPortRangeEnd}"
                     : "手动指定端口";
-                NetLogger.LogInfo("StellarNetMCP", $"MCP Server v2.0.2 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp ({modeTag})");
+                NetLogger.LogInfo("StellarNetMCP", $"MCP Server v2.0.3 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp ({modeTag})");
                 return true;
             }
             catch (Exception ex)
@@ -282,7 +282,7 @@ namespace StellarNet.Lite.Editor.Mcp
                     {
                         status = "ok",
                         service = "StellarNetMCP",
-                        version = "2.0.2",
+                        version = "2.0.3",
                         portMode = _cachedUseCustomPort ? "manual" : "auto(9900-9909)",
                         toolCount = BuildToolDefinitions().Length,
                         capabilities = new[] { "tools", "resources", "prompts" },
@@ -357,7 +357,7 @@ namespace StellarNet.Lite.Editor.Mcp
                                 resources = new { subscribe = false, listChanged = false },
                                 prompts = new { listChanged = false }
                             },
-                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.0.2" }
+                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.0.3" }
                         }
                     };
 
@@ -762,9 +762,9 @@ namespace StellarNet.Lite.Editor.Mcp
                 case "stellarnet_get_config":
                 {
                     NetConfig cfg = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
-                    string dbPath = Path.Combine(ServerExporter.ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
+                    string dbPath = ServerExporter.ResolveProjectDatabaseConfigPath(forWrite: false);
                     DatabaseConfig dbCfg = File.Exists(dbPath) ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbPath)) : new DatabaseConfig();
-                    return new { success = true, netConfig = cfg, databaseConfig = dbCfg };
+                    return new { success = true, netConfig = cfg, databaseConfig = dbCfg, databaseConfigPath = dbPath };
                 }
 
                 case "stellarnet_update_config":
@@ -779,19 +779,20 @@ namespace StellarNet.Lite.Editor.Mcp
                     Directory.CreateDirectory(Path.GetDirectoryName(cfgPath));
                     File.WriteAllText(cfgPath, JsonConvert.SerializeObject(cfg, Formatting.Indented));
 
-                    string dbPath = Path.Combine(ServerExporter.ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
                     if (args["dbProvider"] != null || args["dbConnectionString"] != null || args["dbName"] != null)
                     {
-                        DatabaseConfig dbCfg = File.Exists(dbPath) ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbPath)) : new DatabaseConfig();
+                        string dbReadPath = ServerExporter.ResolveProjectDatabaseConfigPath(forWrite: false);
+                        string dbWritePath = ServerExporter.ResolveProjectDatabaseConfigPath(forWrite: true);
+                        DatabaseConfig dbCfg = File.Exists(dbReadPath) ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbReadPath)) : new DatabaseConfig();
                         if (args["dbProvider"] != null && Enum.TryParse(args["dbProvider"].Value<string>(), true, out DatabaseProviderType pt)) dbCfg.Provider = pt;
                         if (args["dbConnectionString"] != null) dbCfg.ConnectionString = args["dbConnectionString"].Value<string>();
                         if (args["dbName"] != null) dbCfg.DatabaseName = args["dbName"].Value<string>();
-                        Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
-                        File.WriteAllText(dbPath, JsonConvert.SerializeObject(dbCfg, Formatting.Indented));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dbWritePath));
+                        File.WriteAllText(dbWritePath, JsonConvert.SerializeObject(dbCfg, Formatting.Indented));
                     }
 
                     AssetDatabase.Refresh();
-                    return new { success = true, message = "配置已更新", netConfig = cfg };
+                    return new { success = true, message = "配置已更新至工程 StreamingAssets/NetConfig", netConfig = cfg };
                 }
 
                 case "stellarnet_scaffold_protocol":
@@ -888,10 +889,37 @@ namespace StellarNet.Lite.Editor.Mcp
                         bool ok = StellarNetSampleBuilder.BuildSampleBySceneName(buildSample, buildSample, out string exe);
                         return new { success = ok, exePath = exe };
                     }
+
+                    LiteProtocolScanner.ForceRun();
+                    var opts = ServerExportOptions.LoadSaved();
                     string outputDir = args["outputDir"]?.Value<string>();
-                    if (string.IsNullOrWhiteSpace(outputDir)) outputDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ServerBuild"));
-                    ServerExportResult res = ServerExporter.ExportServerProject(outputDir);
-                    return new { success = res.Success, outputDirectory = res.OutputDirectory, message = res.Message };
+                    if (!string.IsNullOrWhiteSpace(outputDir)) opts.OutputDirectory = outputDir;
+                    string bizDirs = args["businessSourceDirs"]?.Value<string>();
+                    if (bizDirs != null) opts.BusinessSourceDirs = bizDirs;
+                    string target = args["businessTarget"]?.Value<string>();
+                    if (string.Equals(target, "hotfix", StringComparison.OrdinalIgnoreCase)) opts.BusinessTarget = ServerBusinessTarget.Hotfix;
+                    string rid = args["targetRuntime"]?.Value<string>();
+                    if (!string.IsNullOrWhiteSpace(rid)) opts.TargetRuntime = rid;
+
+                    bool publish = args["publish"]?.Value<bool>() ?? false;
+                    if (publish)
+                    {
+                        string services = args["services"]?.Value<string>() ?? "all";
+                        string transport = args["transport"]?.Value<string>() ?? "kcp";
+                        bool ok = StellarNetSampleBuilder.BuildOnDemandConsoleServer(opts, services, transport, out string pubMsg);
+                        return new { success = ok, outputDirectory = opts.OutputDirectory, message = pubMsg };
+                    }
+
+                    ServerExportResult res = ServerExporter.ExportServerProject(opts);
+                    return new
+                    {
+                        success = res.Success,
+                        outputDirectory = res.OutputDirectory,
+                        exportedBusinessFiles = res.ExportedBusinessFiles,
+                        exportedGeneratedFiles = res.ExportedGeneratedFiles,
+                        skippedUnityFiles = res.SkippedUnityFiles,
+                        message = res.Message
+                    };
                 }
 
                 case "stellarnet_get_audit_log":

@@ -6,6 +6,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AssemblyName>StellarNet.ServerHost</AssemblyName>
+    <DefineConstants>$(DefineConstants);STELLARNET_SERVER_ONLY</DefineConstants>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,12 +27,22 @@
     <Compile Include="..\..\Runtime\Shared\**\*.cs" LinkBase="StellarNet\Shared" />
     <Compile Include="..\..\Runtime\Server\**\*.cs" LinkBase="StellarNet\Server" />
     <Compile Include="..\..\Runtime\Transports\**\*.cs" LinkBase="StellarNet\Transports" />
+    <Compile Include="..\..\Extensions\DefaultGameFlow\Shared\**\*.cs" LinkBase="StellarNet\Extensions\DefaultGameFlow\Shared" />
+    <Compile Include="..\..\Extensions\DefaultGameFlow\Server\**\*.cs" LinkBase="StellarNet\Extensions\DefaultGameFlow\Server" />
     <Compile Include="..\..\Extensions\HttpWeakNet\Shared\**\*.cs" LinkBase="StellarNet\Extensions\HttpWeakNet\Shared" />
     <Compile Include="..\..\Extensions\HttpWeakNet\Server\**\*.cs" LinkBase="StellarNet\Extensions\HttpWeakNet\Server" />
     <Compile Include="..\..\Extensions\StateSync\Shared\**\*.cs" LinkBase="StellarNet\Extensions\StateSync\Shared" />
     <Compile Include="..\..\Extensions\StateSync\Server\**\*.cs" LinkBase="StellarNet\Extensions\StateSync\Server" />
     <Compile Include="..\..\Extensions\Lockstep\Shared\**\*.cs" LinkBase="StellarNet\Extensions\Lockstep\Shared" />
     <Compile Include="..\..\Extensions\Lockstep\Server\**\*.cs" LinkBase="StellarNet\Extensions\Lockstep\Server" />
+    <Compile Include="..\..\Extensions\NetworkMonitoring\Shared\**\*.cs" LinkBase="StellarNet\Extensions\NetworkMonitoring\Shared" />
+    <Compile Include="..\..\Extensions\NetworkMonitoring\Server\**\*.cs" LinkBase="StellarNet\Extensions\NetworkMonitoring\Server" />
+    <Compile Include="..\..\Extensions\ObjectSync\Shared\**\*.cs" LinkBase="StellarNet\Extensions\ObjectSync\Shared" />
+    <Compile Include="..\..\Extensions\ObjectSync\Server\**\*.cs" LinkBase="StellarNet\Extensions\ObjectSync\Server" />
+    <Compile Include="..\..\Extensions\Replay\Shared\**\*.cs" LinkBase="StellarNet\Extensions\Replay\Shared" />
+    <Compile Include="..\..\Extensions\Replay\Server\**\*.cs" LinkBase="StellarNet\Extensions\Replay\Server" />
+    <Compile Include="..\..\Extensions\RoomFlow\Shared\**\*.cs" LinkBase="StellarNet\Extensions\RoomFlow\Shared" />
+    <Compile Include="..\..\Extensions\RoomFlow\Server\**\*.cs" LinkBase="StellarNet\Extensions\RoomFlow\Server" />
     <Compile Include="..\PersistenceProviders\**\*.cs" LinkBase="PersistenceProviders" />
   </ItemGroup>
 </Project>

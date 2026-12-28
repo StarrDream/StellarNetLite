@@ -3,8 +3,10 @@ using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using StellarNet.Lite.Shared.Infrastructure;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
 using UnityEngine.Networking;
+#endif
 
 namespace StellarNet.Lite.Shared.Infrastructure
 {
@@ -55,8 +57,8 @@ namespace StellarNet.Lite.Shared.Infrastructure
         public static string GetFullPath(ConfigRootPath rootPath)
         {
             string basePath = rootPath == ConfigRootPath.StreamingAssets
-                ? Application.streamingAssetsPath
-                : Application.persistentDataPath;
+                ? StellarNetEnvironment.StreamingAssetsPath
+                : StellarNetEnvironment.PersistentDataPath;
             if (string.IsNullOrEmpty(basePath))
             {
                 return string.Empty;
@@ -84,6 +86,7 @@ namespace StellarNet.Lite.Shared.Infrastructure
             string fullPath = GetFullPath(rootPath);
             if (!string.IsNullOrEmpty(fullPath))
             {
+#if UNITY_5_3_OR_NEWER
                 if (rootPath == ConfigRootPath.StreamingAssets && Application.platform == RuntimePlatform.Android)
                 {
                     using (var request = UnityWebRequest.Get(fullPath))
@@ -102,7 +105,9 @@ namespace StellarNet.Lite.Shared.Infrastructure
                         }
                     }
                 }
-                else if (File.Exists(fullPath))
+                else
+#endif
+                if (File.Exists(fullPath))
                 {
                     string json = File.ReadAllText(fullPath);
                     ObjectSyncGlobalConfig config = DeserializeOrDefault(json, fullPath, "ObjectSync Async");
@@ -111,6 +116,7 @@ namespace StellarNet.Lite.Shared.Infrastructure
                 }
             }
 
+            await System.Threading.Tasks.Task.CompletedTask;
             return LoadLegacyFallback(rootPath, "ObjectSync LegacyAsync");
         }
 
@@ -205,8 +211,8 @@ namespace StellarNet.Lite.Shared.Infrastructure
         private static string GetLegacyRuntimeConfigPath(ConfigRootPath rootPath)
         {
             string basePath = rootPath == ConfigRootPath.StreamingAssets
-                ? Application.streamingAssetsPath
-                : Application.persistentDataPath;
+                ? StellarNetEnvironment.StreamingAssetsPath
+                : StellarNetEnvironment.PersistentDataPath;
             if (string.IsNullOrEmpty(basePath))
             {
                 return string.Empty;

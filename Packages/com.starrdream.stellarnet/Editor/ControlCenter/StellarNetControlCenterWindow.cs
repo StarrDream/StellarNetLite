@@ -540,13 +540,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
             netCard.Add(saveNetBtn);
             _contentHost.Add(netCard);
 
-            // 数据库配置卡片
-            string dbCfgPath = Path.Combine(ServerExporter.ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
-            DatabaseConfig dbCfg = File.Exists(dbCfgPath)
-                ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbCfgPath)) ?? new DatabaseConfig()
+            // 数据库配置卡片（写入工程 Assets/StreamingAssets/NetConfig/database_config.json，避免只读 PackageCache 报错）
+            string dbCfgReadPath = ServerExporter.ResolveProjectDatabaseConfigPath(forWrite: false);
+            string dbCfgWritePath = ServerExporter.ResolveProjectDatabaseConfigPath(forWrite: true);
+            DatabaseConfig dbCfg = File.Exists(dbCfgReadPath)
+                ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbCfgReadPath)) ?? new DatabaseConfig()
                 : new DatabaseConfig();
 
-            var dbCard = CreateCard("服务端数据库配置 (支持 InMemory JSON / MySQL / MongoDB 零侵入切换)");
+            var dbCard = CreateCard("服务端数据库配置 (StreamingAssets/NetConfig/database_config.json · 支持 InMemory / MySQL / MongoDB)");
             var providerField = new EnumField("数据库驱动 Provider", dbCfg.Provider);
             var connStrField = new TextField("连接字符串 ConnectionString") { value = dbCfg.ConnectionString };
             var dbNameField = new TextField("数据库名 DatabaseName") { value = dbCfg.DatabaseName };
@@ -564,9 +565,10 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 dbCfg.ConnectionString = connStrField.value;
                 dbCfg.DatabaseName = dbNameField.value;
                 dbCfg.AutoFlushIntervalSeconds = Mathf.Max(1, flushField.value);
-                Directory.CreateDirectory(Path.GetDirectoryName(dbCfgPath));
-                File.WriteAllText(dbCfgPath, JsonConvert.SerializeObject(dbCfg, Formatting.Indented));
-                SetBanner($"数据库配置已保存 (Provider={dbCfg.Provider})", true);
+                Directory.CreateDirectory(Path.GetDirectoryName(dbCfgWritePath));
+                File.WriteAllText(dbCfgWritePath, JsonConvert.SerializeObject(dbCfg, Formatting.Indented));
+                AssetDatabase.Refresh();
+                SetBanner($"数据库配置已保存至工程 (Provider={dbCfg.Provider}): {dbCfgWritePath}", true);
             }));
             dbBtnRow.Add(CreateAccentButton("填充 MySQL 示例串", BgCardSubtle, () =>
             {
@@ -696,10 +698,20 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private void BuildServerHotfixTab()
         {
-            AddSectionHeader("纯 C# (.NET 8) 控制台服务端与零断线热更新", "一键启动本地控制台服、导出独立发布包、在线推送 ALC 热更 DLL 与原子重载配置");
+            AddSectionHeader("纯 C# (.NET 8) 服务端导出、构建与零断线热更新", "自动打包框架核心 + 你的项目纯 C# 业务代码与静态协议注册表，一键导出独立发布包 / Linux / Windows / Docker");
 
-            var runCard = CreateCard("1. 按需勾选服务模块并启动 / 构建纯 C# (.NET 8) 控制台服务端");
-            var outDirField = new TextField("服务端构建输出目录") { value = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ServerBuild")) };
+            ServerExportOptions savedOpts = ServerExportOptions.LoadSaved();
+
+            var runCard = CreateCard("1. 正式项目服务端导出与按需构建配置");
+            var outDirField = new TextField("导出输出目录") { value = savedOpts.OutputDirectory };
+            var bizDirsField = new TextField("项目业务纯 C# 目录 (分号分隔)") { value = savedOpts.BusinessSourceDirs };
+            bizDirsField.tooltip = "填入你项目中不含 UnityEngine 的 Shared/Server 目录（自动跳过 Client/Editor 与 MonoBehaviour 文件）";
+            var includeGenToggle = new Toggle("自动打包 Assets/StellarNetLiteGenerated 服务端协议与模块注册表") { value = savedOpts.IncludeGeneratedRegistries };
+            var bizTargetDrop = new PopupField<string>("业务代码导出目标", new List<string> { "Host (编译进主服)", "Hotfix (编译为热更 DLL)" }, savedOpts.BusinessTarget == ServerBusinessTarget.Hotfix ? 1 : 0);
+            var runtimeChoices = new List<string> { "portable", "win-x64", "linux-x64" };
+            int runtimeIdx = Math.Max(0, runtimeChoices.IndexOf(savedOpts.TargetRuntime));
+            var runtimeDrop = new PopupField<string>("发布目标平台", runtimeChoices, runtimeIdx);
+
             var tgStateSync = new Toggle("启用 StateSync 状态同步广场 (:7785)") { value = true };
             var tgLockstep = new Toggle("启用 Lockstep 帧同步闯关竞技场 (:7780)") { value = true };
             var tgHttp = new Toggle("启用 HTTP 弱联网与数据库接口 (:18080)") { value = true };
@@ -707,11 +719,29 @@ namespace StellarNet.Lite.Editor.ControlCenter
             var trDrop = new PopupField<string>("传输协议", new List<string> { "kcp", "tcp" }, 0);
 
             runCard.Add(outDirField);
+            runCard.Add(bizDirsField);
+            runCard.Add(includeGenToggle);
+            runCard.Add(bizTargetDrop);
+            runCard.Add(runtimeDrop);
             runCard.Add(tgStateSync);
             runCard.Add(tgLockstep);
             runCard.Add(tgHttp);
             runCard.Add(tgCore);
             runCard.Add(trDrop);
+
+            Func<ServerExportOptions> collectOpts = () =>
+            {
+                var o = new ServerExportOptions
+                {
+                    OutputDirectory = outDirField.value.Trim(),
+                    BusinessSourceDirs = bizDirsField.value.Trim(),
+                    IncludeGeneratedRegistries = includeGenToggle.value,
+                    BusinessTarget = bizTargetDrop.index == 1 ? ServerBusinessTarget.Hotfix : ServerBusinessTarget.Host,
+                    TargetRuntime = runtimeDrop.value
+                };
+                o.Save();
+                return o;
+            };
 
             Func<string> buildProfile = () =>
             {
@@ -730,15 +760,17 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 bool ok = StellarNetSampleBuilder.LaunchPureCSharpConsoleServer(out string info, buildProfile(), trDrop.value);
                 SetBanner(info, ok);
             }));
-            row.Add(CreateAccentButton("按所选模块构建独立 .exe (dotnet publish)", AccentBlue, () =>
+            row.Add(CreateAccentButton("导出并构建发布包 (dotnet publish)", AccentBlue, () =>
             {
-                bool ok = StellarNetSampleBuilder.BuildOnDemandConsoleServer(outDirField.value, buildProfile(), trDrop.value, out string msg);
+                LiteProtocolScanner.ForceRun();
+                bool ok = StellarNetSampleBuilder.BuildOnDemandConsoleServer(collectOpts(), buildProfile(), trDrop.value, out string msg);
                 SetBanner(msg, ok);
             }));
             row.Add(CreateAccentButton("仅导出 .NET 8 源码工程", BgCardSubtle, () =>
             {
-                ServerExportResult res = ServerExporter.ExportServerProject(outDirField.value);
-                SetBanner(res.Success ? $"导出成功: {res.OutputDirectory}" : res.Message, res.Success);
+                LiteProtocolScanner.ForceRun();
+                ServerExportResult res = ServerExporter.ExportServerProject(collectOpts());
+                SetBanner(res.Message, res.Success);
             }));
             runCard.Add(row);
             _contentHost.Add(runCard);
@@ -751,8 +783,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
             var hrow = CreateRow();
             hrow.style.marginTop = 8f;
-            hrow.Add(CreateAccentButton("查询服务端状态", AccentBlue, () => CallAdmin(adminPortField.value, "status", null)));
+            hrow.Add(CreateAccentButton("编译热更包 Hotfix DLL", AccentGreen, () =>
+            {
+                var buildRes = ServerExporter.BuildHotfixDll(outDirField.value.Trim());
+                if (buildRes.Success) dllField.value = buildRes.DllPath;
+                SetBanner(buildRes.Message, buildRes.Success);
+            }));
             hrow.Add(CreateAccentButton("零断线推送 Hotfix DLL", AccentPurple, () => CallAdmin(adminPortField.value, "hotfix", JsonConvert.SerializeObject(new { dllPath = dllField.value }))));
+            hrow.Add(CreateAccentButton("查询服务端状态", AccentBlue, () => CallAdmin(adminPortField.value, "status", null)));
             hrow.Add(CreateAccentButton("原子热重载配置", AccentAmber, () => CallAdmin(adminPortField.value, "reload-config", "{}")));
             hotfixCard.Add(hrow);
             _contentHost.Add(hotfixCard);

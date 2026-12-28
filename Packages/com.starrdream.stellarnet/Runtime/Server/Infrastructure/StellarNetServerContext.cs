@@ -24,6 +24,12 @@ namespace StellarNet.Lite.Server.Infrastructure
         private bool _isDisposed;
 
         /// <summary>
+        /// 纯 .NET 8 服务端全局默认静态绑定器（由 AutoRegistry [ModuleInitializer] 自动注入，实现业务模块零配置自动装配）。
+        /// </summary>
+        public static Action<ServerApp, Func<byte[], int, int, Type, object>> DefaultRegisterServerAction { get; set; }
+        public static Action<ServerRoomComponent, RoomDispatcher, Func<byte[], int, int, Type, object>> DefaultBindComponentAction { get; set; }
+
+        /// <summary>
         /// 上下文标识名（用于多实例日志与监控区分）。
         /// </summary>
         public string Name { get; }
@@ -206,10 +212,11 @@ namespace StellarNet.Lite.Server.Infrastructure
                 }
 
                 Func<byte[], int, int, Type, object> deserializeFunc = Serializer.Deserialize;
-                if (_bindComponentAction != null)
+                var bindAction = _bindComponentAction ?? DefaultBindComponentAction;
+                if (bindAction != null)
                 {
                     ServerRoomFactory.ComponentBinder = (comp, dispatcher) =>
-                        _bindComponentAction(comp, dispatcher, deserializeFunc);
+                        bindAction(comp, dispatcher, deserializeFunc);
                 }
 
                 App = new ServerApp(Transport, Serializer, Config);
@@ -223,7 +230,8 @@ namespace StellarNet.Lite.Server.Infrastructure
                     }
                 }
 
-                _registerServerAction?.Invoke(App, deserializeFunc);
+                var registerAction = _registerServerAction ?? DefaultRegisterServerAction;
+                registerAction?.Invoke(App, deserializeFunc);
                 OnServerCreated?.Invoke(App);
 
                 _runtimeHost = new ServerRuntimeHost(App, Transport);

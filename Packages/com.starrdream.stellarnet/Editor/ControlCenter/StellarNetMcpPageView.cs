@@ -958,7 +958,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             footer.style.paddingTop = 8f;
             footer.style.marginTop = 10f;
 
-            var ver = new Label("StellarNet MCP v2.0.2  •  18 Tools · 4 Resources · 3 Prompts");
+            var ver = new Label("StellarNet MCP v2.0.3  •  18 Tools · 4 Resources · 3 Prompts");
             ver.style.fontSize = 11f;
             ver.style.color = TextMuted;
             footer.Add(ver);

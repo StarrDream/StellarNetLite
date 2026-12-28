@@ -2,6 +2,19 @@
 
 All notable changes to **StellarNet Lite** are documented in this file.
 
+## [2.0.3] - 2026-12-28
+
+### Fixed & Improved
+- **Complete Standalone .NET 8 Server Export & Real Business Code Bundling**:
+  - Fixed `ServerExporter` to also export `Extensions/` (`HttpWeakNet`, `StateSync`, `Lockstep`) and rewrite relative `.csproj` paths so exported servers build and Docker-publish cleanly in any standalone folder.
+  - Added project business pure-C# source bundling (`BusinessSourceDirs` -> `ServerHost/GameBusiness` or `ServerHotfix/GameBusiness`, automatically filtering out Unity client/editor scripts) and one-click `BuildHotfixDll` right inside Control Center Tab 5.
+  - Added `portable` / `win-x64` / `linux-x64` publish targets with both `StartServer.bat` and `start-server.sh` launch scripts, and aligned both root and `Deploy/` multi-stage `.NET 8 Alpine` Dockerfiles.
+- **Dual-Mode CodeGen (`STELLARNET_SERVER_ONLY` + `[ModuleInitializer]`)**:
+  - Updated `LiteProtocolScanner` to guard client-only binder code with `#if !STELLARNET_SERVER_ONLY` and emit `[ModuleInitializer]` hooks in `AutoRegistry` (`StellarNetServerContext.DefaultRegisterServerAction/DefaultBindComponentAction`), enabling Unity-generated `Assets/StellarNetLiteGenerated/` server registries to compile and auto-register directly inside pure `.NET 8` servers with zero boilerplate.
+- **Read-Only UPM PackageCache Compatibility**:
+  - Fixed `StellarNetSampleBuilder.LaunchPureCSharpConsoleServer` to use `ServerExporter.ResolvePackageRootPath()` instead of hardcoded `Packages/...`.
+  - Fixed database config persistence (`Control Center` Tab 2 and MCP `stellarnet_get_config`/`stellarnet_update_config`) to save into project-writable `Assets/StreamingAssets/NetConfig/database_config.json` instead of read-only `Library/PackageCache/...`.
+
 ## [2.0.2] - 2026-12-28
 
 ### Added

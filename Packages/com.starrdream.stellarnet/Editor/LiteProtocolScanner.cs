@@ -759,7 +759,9 @@ namespace StellarNet.Lite.Shared.Protocol
 using System.Collections.Generic;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Server.Core;
+#if !STELLARNET_SERVER_ONLY
 using StellarNet.Lite.Client.Core;
+#endif
 
 namespace StellarNet.Lite.Shared.Generated.Binders.RoomComponents
 {{
@@ -778,11 +780,6 @@ namespace StellarNet.Lite.Shared.Generated.Binders.RoomComponents
             if (serverApp == null) return;
 {sRegSb}        }}
 
-        public static void RegisterClientFactory(ClientApp clientApp)
-        {{
-            if (clientApp == null) return;
-{cRegSb}        }}
-
         public static bool TryBindServer(StellarNet.Lite.Server.Core.ServerRoomComponent comp, StellarNet.Lite.Server.Core.RoomDispatcher dispatcher, Func<byte[], int, int, Type, object> deserializeFunc)
         {{
             if (comp == null || dispatcher == null || deserializeFunc == null) return false;
@@ -793,6 +790,12 @@ namespace StellarNet.Lite.Shared.Generated.Binders.RoomComponents
             return false;
         }}
 
+#if !STELLARNET_SERVER_ONLY
+        public static void RegisterClientFactory(ClientApp clientApp)
+        {{
+            if (clientApp == null) return;
+{cRegSb}        }}
+
         public static bool TryBindClient(StellarNet.Lite.Client.Core.ClientRoomComponent comp, StellarNet.Lite.Client.Core.ClientRoomDispatcher dispatcher, Func<byte[], int, int, Type, object> deserializeFunc)
         {{
             if (comp == null || dispatcher == null || deserializeFunc == null) return false;
@@ -802,6 +805,7 @@ namespace StellarNet.Lite.Shared.Generated.Binders.RoomComponents
 {cBindSb}            }}
             return false;
         }}
+#endif
     }}
 }}";
                 result.Add(new GeneratedFileRecord { Path = $"{BinderRoomFolderPath}/Generated_{featureKey}_RoomBinder.cs", Content = content });
@@ -856,7 +860,9 @@ namespace StellarNet.Lite.Shared.Generated.Binders.RoomComponents
 
                 string content = $@"using System;
 using StellarNet.Lite.Server.Core;
+#if !STELLARNET_SERVER_ONLY
 using StellarNet.Lite.Client.Core;
+#endif
 
 namespace StellarNet.Lite.Shared.Generated.Binders.GlobalModules
 {{
@@ -870,10 +876,12 @@ namespace StellarNet.Lite.Shared.Generated.Binders.GlobalModules
             if (serverApp == null || deserializeFunc == null) return;
 {sRegSb}        }}
 
+#if !STELLARNET_SERVER_ONLY
         public static void RegisterClient(ClientApp clientApp, Func<byte[], int, int, Type, object> deserializeFunc)
         {{
             if (clientApp == null || deserializeFunc == null) return;
 {cRegSb}        }}
+#endif
     }}
 }}";
                 result.Add(new GeneratedFileRecord { Path = $"{BinderModuleFolderPath}/Generated_{featureKey}_ModuleBinder.cs", Content = content });
@@ -922,14 +930,16 @@ namespace StellarNet.Lite.Shared.Generated.Binders.GlobalModules
 using System.Collections.Generic;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Server.Core;
+#if !STELLARNET_SERVER_ONLY
 using StellarNet.Lite.Client.Core;
+#endif
 using StellarNet.Lite.Shared.Generated.Binders.RoomComponents;
 using StellarNet.Lite.Shared.Generated.Binders.GlobalModules;
 
 namespace StellarNet.Lite.Shared.Binders
 {{
     /// <summary>
-    /// Runtime 自动装配入口。
+    /// Runtime 自动装配入口（同时兼容 Unity 双端与纯 .NET 8 独立服务端）。
     /// </summary>
     public static class AutoRegistry
     {{
@@ -952,6 +962,7 @@ namespace StellarNet.Lite.Shared.Binders
             if (comp == null) return;
 {sBindSb}        }}
 
+#if !STELLARNET_SERVER_ONLY
         public static void RegisterClient(ClientApp clientApp, Func<byte[], int, int, Type, object> deserializeFunc)
         {{
             if (clientApp == null || deserializeFunc == null) return;
@@ -962,15 +973,23 @@ namespace StellarNet.Lite.Shared.Binders
         {{
             if (comp == null) return;
 {cBindSb}        }}
+#endif
 
 #if UNITY_5_3_OR_NEWER
         [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
-#endif
         public static void RegisterToRuntime()
         {{
             StellarNet.Lite.Runtime.GeneratedRuntimeAccess.RegisterServerBinder(RegisterServer, BindServerComponent);
             StellarNet.Lite.Runtime.GeneratedRuntimeAccess.RegisterClientBinder(RegisterClient, BindClientComponent);
         }}
+#elif NET5_0_OR_GREATER
+        [System.Runtime.CompilerServices.ModuleInitializer]
+        public static void RegisterToDotNetServer()
+        {{
+            StellarNet.Lite.Server.Infrastructure.StellarNetServerContext.DefaultRegisterServerAction = RegisterServer;
+            StellarNet.Lite.Server.Infrastructure.StellarNetServerContext.DefaultBindComponentAction = BindServerComponent;
+        }}
+#endif
     }}
 }}";
             return WriteToFile(RegistryAggregateOutputPath, content, forceWrite);

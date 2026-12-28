@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.ObjectSync;
 using StellarNet.Lite.Shared.Protocol;
@@ -11,6 +13,35 @@ using StellarNet.Lite.Shared.Infrastructure;
 
 namespace StellarNet.Lite.Server.Components
 {
+#if !UNITY_5_3_OR_NEWER
+    public struct Vector3
+    {
+        public float x;
+        public float y;
+        public float z;
+        public static readonly Vector3 zero = new Vector3(0f, 0f, 0f);
+        public static readonly Vector3 one = new Vector3(1f, 1f, 1f);
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public float sqrMagnitude => x * x + y * y + z * z;
+        public static Vector3 operator +(Vector3 a, Vector3 b) => new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
+        public static Vector3 operator *(Vector3 a, float d) => new Vector3(a.x * d, a.y * d, a.z * d);
+    }
+
+    internal static class Mathf
+    {
+        public static int NextPowerOfTwo(int value)
+        {
+            if (value <= 1) return 1;
+            int p = 1;
+            while (p < value && p > 0) p <<= 1;
+            return p > 0 ? p : value;
+        }
+        public static int Max(int a, int b) => a >= b ? a : b;
+        public static float Abs(float f) => Math.Abs(f);
+        public static bool Approximately(float a, float b) => Math.Abs(b - a) < Math.Max(1E-06f * Math.Max(Math.Abs(a), Math.Abs(b)), 1E-06f * 8f);
+    }
+#endif
     /// <summary>
     /// 服务端同步实体。
     /// </summary>

@@ -7,7 +7,6 @@ using StellarNet.Lite.Server.Infrastructure;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Shared.Protocol;
-using UnityEngine;
 
 namespace StellarNet.Lite.Server.Modules
 {
