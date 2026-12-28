@@ -166,6 +166,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ad7777e05a322d54cac33faed47e3917, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  humanModelPrefab: {fileID: 919132149155446097, guid: 6322f71ad2c94646bfe976f0ca78781c,
+    type: 3}
+  workerModelPrefab: {fileID: 919132149155446097, guid: 2c5ec027973349deb6085a782deb5304,
+    type: 3}
+  socialAnimatorController: {fileID: 9100000, guid: 3160fbe1fe724fb7a45b28d8ff757fce,
+    type: 2}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -37,11 +37,11 @@ Add in **Window -> Package Manager -> `+` -> Add package from git URL**:
 https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.stellarnet#v2
 ```
 
-Then open **`StellarNetLite -> Control Center 控制台 (2.0)`** inside Unity, or import any of the **Zero-TMP (Built-in Unity UI Text) Samples** with one-click **CN / EN** toggle:
-- `StellarNet 2.0 All-in-One Showcase` (`Scenes/StellarNet2Showcase.unity`): Interactive 5-module playground covering Multi-Play + Weak-Net, HTTP + DB CAS/Flusher, 3D StateSync AOI/Quantizer/Reconciliation, 3D Fix64 Lockstep + Catch-Up/Desync, and Hotfix V1↔V2 + Config Hot-Reload.
-- `HttpWeakNetDemo` (`Scenes/HttpWeakNetDemo.unity`): Standalone interactive HTTP auth, 401 guard, idempotency, CAS conflict, and `DirtyEntityFlusher` demo.
-- `LockstepDemo` (`Scenes/LockstepDemo.unity`): Standalone 3D Fix64 dual-client collision arena with real-time `StateHash`, 100-frame catch-up, and desync alarm.
-- `SocialDemo` (`Client/Scenes/HostScene.unity`): Full lobby/room/entity sync & replay flow (migrated off TextMeshPro to built-in `UnityEngine.UI.Text` / `InputField`).
+Then open **`StellarNetLite -> Control Center 控制台 (2.0)`** inside Unity, or import any of the **Zero-TMP (Built-in Unity UI Text) Multi-Client Buildable Samples** (reusing 3D `HumanF` / `Worker` models & animations, with one-click **CN / EN** toggle and one-click Windows `.exe` builder under `StellarNetLite -> Build Multi-Client Samples`):
+- `SocialDemo` (`Client/Scenes/SocialDemoBoot.unity`): Unified `Host / Client / Server` launcher (`KCP / TCP`, CLI `--mode`) + full lobby/room/3D `HumanF` animation sync & replay flow.
+- `LockstepDemo` (`Scenes/LockstepDemo.unity`): Standalone buildable multi-client 3D humanoid Fix64 lockstep arena over real `KCP / TCP` (`Host / Client / Server / Solo`), automatic late-join catch-up, and `StateHash` desync detection.
+- `HttpWeakNetDemo` (`Scenes/HttpWeakNetDemo.unity`): Standalone buildable multi-client 3D avatar shop over real `HttpListener` + `UnityWebRequest` (`Host / Client / Server / InMemory`) with shared JSON-persisted leaderboard, 401 guard, idempotency, CAS lock, and `DirtyEntityFlusher`.
+- `StellarNet 2.0 All-in-One Showcase` (`Scenes/StellarNet2Showcase.unity`): Single-window 5-pillar interactive playground covering Multi-Play, HTTP + DB, 3D StateSync AOI/Quantizer, Lockstep, and Hotfix V1↔V2 + Config Hot-Reload.
 
 ## Running the .NET 8 Verification Suite
 

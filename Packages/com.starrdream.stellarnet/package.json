@@ -17,18 +17,18 @@
       "path": "Samples~/StellarNet2Showcase"
     },
     {
-      "displayName": "HttpWeakNetDemo (HTTP & DB, Zero-TMP, CN/EN)",
-      "description": "Standalone zero-TMP HTTP weak-network login/shop sample with Bearer auth, 401 guard, idempotency, CAS optimistic lock, DirtyEntityFlusher, and CN/EN switch.",
+      "displayName": "HttpWeakNetDemo (3D Avatar Shop & Real HTTP, Zero-TMP, CN/EN)",
+      "description": "Standalone buildable multi-client 3D avatar shop (reuses HumanF/Worker models & animations) with real HttpListener server, UnityWebRequest client, shared JSON-persisted leaderboard, 401 guard, idempotency, CAS lock, DirtyEntityFlusher, and CN/EN switch.",
       "path": "Samples~/HttpWeakNetDemo"
     },
     {
-      "displayName": "LockstepDemo (Fixed64 & Collision, Zero-TMP, CN/EN)",
-      "description": "Standalone zero-TMP 3D Q32.32 fixed-point lockstep arena sample with dual-client StateHash verification, 100-frame catch-up, desync alarm, and CN/EN switch.",
+      "displayName": "LockstepDemo (3D Humanoid KCP/TCP Lockstep, Zero-TMP, CN/EN)",
+      "description": "Standalone buildable multi-client 3D humanoid Fix64 lockstep arena (reuses HumanF/Worker models & Idle/Walk/Wave/Dance animations) over real KCP/TCP with Host/Client/Server/Solo launcher, late-join catch-up, StateHash verification, and CN/EN switch.",
       "path": "Samples~/LockstepDemo"
     },
     {
-      "displayName": "SocialDemo (Full Room Flow & Replay, Zero-TMP, CN/EN)",
-      "description": "Complete room lifecycle, lobby/chat, entity & animation state sync, and replay playback sample (migrated to built-in Unity UI Text with CN/EN switch).",
+      "displayName": "SocialDemo (3D Social Room, StateSync & Replay, Zero-TMP, CN/EN)",
+      "description": "Complete buildable multi-client 3D room lifecycle, lobby/chat, HumanF animation state sync, and replay playback sample with unified Host/Client/Server launcher (SocialDemoBoot.unity) and zero-TMP built-in Text + CN/EN switch.",
       "path": "Samples~/SocialDemo"
     }
   ],

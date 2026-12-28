@@ -45,13 +45,14 @@ public class GameLauncher : MonoSingleton<GameLauncher>
     protected override void Awake()
     {
         base.Awake();
-        if (netMode != ENetMode.Server)
+        Application.runInBackground = true;
+        if (netMode != ENetMode.Server && netMode != ENetMode.None)
         {
             SocialDemoLanguageBootstrap.EnsureInstalled();
             UIKit.Instance.Init();
         }
 
-        if (appManager == null)
+        if (appManager == null && netMode != ENetMode.None)
         {
             NetLogger.LogError("GameLauncher", "初始化失败: appManager 未绑定");
         }
@@ -156,6 +157,46 @@ public class GameLauncher : MonoSingleton<GameLauncher>
         NetLogger.LogInfo("GameLauncher", $"配置应用完成: Ip:{config.Ip}, Port:{config.Port}, TickRate:{config.TickRate}");
 
         switch (eNetMode)
+        {
+            case ENetMode.Client:
+                StartClient();
+                break;
+            case ENetMode.Server:
+                StartServer();
+                break;
+            case ENetMode.Host:
+                StartHost();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 由统一启动面板动态指定 Transport/AppManager、模式与地址端口并启动。
+    /// </summary>
+    public void LaunchDynamic(StellarNetAppManager dynamicAppManager, ENetMode mode, string ip, int port)
+    {
+        if (dynamicAppManager == null)
+        {
+            NetLogger.LogError("GameLauncher", "动态启动失败: dynamicAppManager 为空");
+            return;
+        }
+
+        appManager = dynamicAppManager;
+        netMode = mode;
+
+        if (netMode != ENetMode.Server)
+        {
+            SocialDemoLanguageBootstrap.EnsureInstalled();
+            UIKit.Instance.Init();
+        }
+
+        NetConfig config = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
+        if (!string.IsNullOrWhiteSpace(ip)) config.Ip = ip.Trim();
+        if (port > 0 && port <= 65535) config.Port = (ushort)port;
+        appManager.ApplyConfig(config);
+        NetLogger.LogInfo("GameLauncher", $"统一启动配置应用完成: Mode:{mode}, Ip:{config.Ip}, Port:{config.Port}");
+
+        switch (mode)
         {
             case ENetMode.Client:
                 StartClient();
