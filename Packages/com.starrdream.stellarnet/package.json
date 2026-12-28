@@ -1,6 +1,6 @@
 {
   "name": "com.starrdream.stellarnet",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "displayName": "StellarNet Lite",
   "description": "Engineering-grade C# multiplayer networking framework for Unity (2022.3 LTS - Unity 6+) with unified client/server development, standalone .NET 8 headless server with ALC hotfix, HTTP/StateSync/Lockstep modes, MySQL/MongoDB adapters, and AI MCP tooling.",
   "unity": "2022.3",

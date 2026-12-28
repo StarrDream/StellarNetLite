@@ -48,6 +48,7 @@ namespace StellarNet.Lite.Editor.Mcp
         private static string _cachedUnityVersion = string.Empty;
         private static string _cachedProductName = string.Empty;
         private static volatile bool _cachedReadOnly;
+        private static volatile bool _cachedUseCustomPort;
         private static volatile bool _cachedIsPlaying;
         private static volatile bool _cachedIsCompiling;
 
@@ -136,6 +137,7 @@ namespace StellarNet.Lite.Editor.Mcp
             _cachedUnityVersion = Application.unityVersion;
             _cachedProductName = Application.productName;
             _cachedReadOnly = StellarNetMcpSettings.ReadOnlyMode;
+            _cachedUseCustomPort = StellarNetMcpSettings.UseCustomPort;
             _cachedIsPlaying = EditorApplication.isPlaying;
             _cachedIsCompiling = EditorApplication.isCompiling;
         }
@@ -151,29 +153,59 @@ namespace StellarNet.Lite.Editor.Mcp
             lock (LifecycleLock)
             {
                 if (_listener != null && _listener.IsListening) return true;
-                int port = StellarNetMcpSettings.Port;
-                try
-                {
-                    var listener = new HttpListener();
-                    listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                    listener.Start();
-                    _listener = listener;
-                    _activePort = port;
-                    _startedUtc = DateTime.UtcNow;
-                    _cts = new CancellationTokenSource();
-                    LastError = string.Empty;
 
-                    CancellationToken token = _cts.Token;
-                    Task.Run(() => ListenLoopAsync(listener, token), token);
-                    NetLogger.LogInfo("StellarNetMCP", $"MCP Server 2.0 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp");
-                    return true;
-                }
-                catch (Exception ex)
+                if (StellarNetMcpSettings.UseCustomPort)
                 {
-                    LastError = ex.Message;
-                    NetLogger.LogWarning("StellarNetMCP", $"启动 MCP Server 失败 (Port:{port}): {ex.Message}");
-                    return false;
+                    return TryStartOnPortLocked(StellarNetMcpSettings.Port, isAutoPool: false);
                 }
+
+                string lastErr = string.Empty;
+                for (int port = StellarNetMcpSettings.DefaultPortRangeStart; port <= StellarNetMcpSettings.DefaultPortRangeEnd; port++)
+                {
+                    if (TryStartOnPortLocked(port, isAutoPool: true))
+                    {
+                        return true;
+                    }
+                    lastErr = LastError;
+                }
+
+                LastError = $"默认端口段 {StellarNetMcpSettings.DefaultPortRangeStart}-{StellarNetMcpSettings.DefaultPortRangeEnd} 均被占用: {lastErr}";
+                NetLogger.LogWarning("StellarNetMCP", LastError);
+                return false;
+            }
+        }
+
+        private static bool TryStartOnPortLocked(int port, bool isAutoPool)
+        {
+            HttpListener listener = null;
+            try
+            {
+                listener = new HttpListener();
+                listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                listener.Start();
+                _listener = listener;
+                _activePort = port;
+                _startedUtc = DateTime.UtcNow;
+                _cts = new CancellationTokenSource();
+                LastError = string.Empty;
+
+                CancellationToken token = _cts.Token;
+                Task.Run(() => ListenLoopAsync(listener, token), token);
+                string modeTag = isAutoPool
+                    ? $"自动端口池 {StellarNetMcpSettings.DefaultPortRangeStart}-{StellarNetMcpSettings.DefaultPortRangeEnd}"
+                    : "手动指定端口";
+                NetLogger.LogInfo("StellarNetMCP", $"MCP Server v2.0.1 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp ({modeTag})");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                try { listener?.Close(); } catch { }
+                LastError = ex.Message;
+                if (!isAutoPool)
+                {
+                    NetLogger.LogWarning("StellarNetMCP", $"启动 MCP Server 失败 (手动端口 {port}): {ex.Message}");
+                }
+                return false;
             }
         }
 
@@ -250,7 +282,8 @@ namespace StellarNet.Lite.Editor.Mcp
                     {
                         status = "ok",
                         service = "StellarNetMCP",
-                        version = "2.2.0",
+                        version = "2.0.1",
+                        portMode = _cachedUseCustomPort ? "manual" : "auto(9900-9909)",
                         toolCount = BuildToolDefinitions().Length,
                         capabilities = new[] { "tools", "resources", "prompts" },
                         unityVersion = _cachedUnityVersion,
@@ -324,7 +357,7 @@ namespace StellarNet.Lite.Editor.Mcp
                                 resources = new { subscribe = false, listChanged = false },
                                 prompts = new { listChanged = false }
                             },
-                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.1.0" }
+                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.0.1" }
                         }
                     };
 

@@ -182,8 +182,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
             statusLbl.style.fontSize = 13f;
             statusLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
             statusLbl.style.color = running ? new Color(0.45f, 0.95f, 0.68f) : new Color(0.98f, 0.52f, 0.50f);
-            statusLbl.style.marginRight = 10f;
+            statusLbl.style.marginRight = 8f;
             left.Add(statusLbl);
+
+            bool manualMode = StellarNetMcpSettings.UseCustomPort;
+            left.Add(CreatePill(
+                manualMode ? T("手动端口", "MANUAL") : "AUTO 9900-9909",
+                manualMode ? new Color(0.90f, 0.58f, 0.14f, 0.28f) : new Color(0.24f, 0.56f, 0.98f, 0.28f),
+                manualMode ? new Color(1.0f, 0.80f, 0.42f) : new Color(0.68f, 0.88f, 1.0f)));
 
             var urlPill = new Label(StellarNetMcpSettings.EndpointUrl);
             urlPill.style.fontSize = 11.5f;
@@ -194,8 +200,35 @@ namespace StellarNet.Lite.Editor.ControlCenter
             urlPill.style.paddingLeft = 10f;
             urlPill.style.paddingRight = 10f;
             urlPill.style.borderTopLeftRadius = urlPill.style.borderTopRightRadius = urlPill.style.borderBottomLeftRadius = urlPill.style.borderBottomRightRadius = 6f;
-            urlPill.style.marginRight = 8f;
+            urlPill.style.marginRight = 6f;
             left.Add(urlPill);
+
+            // 顶栏直达手动端口输入框（可随时改端口或恢复 9900-9909 自动顺延）
+            var quickPortField = new IntegerField { value = StellarNetMcpSettings.EffectivePort };
+            quickPortField.style.width = 64f;
+            quickPortField.style.marginRight = 4f;
+            quickPortField.tooltip = T("手动填写 MCP 端口（1024-65535）", "Enter custom MCP port (1024-65535)");
+            left.Add(quickPortField);
+
+            left.Add(CreateSmallButton(T("设端口", "Set"), AccentAmber, () =>
+            {
+                StellarNetMcpSettings.UseCustomPort = true;
+                StellarNetMcpSettings.Port = quickPortField.value;
+                bool ok = StellarNetMcpServer.Restart();
+                Notify(ok ? T("已切换至手动端口: ", "Switched to manual port: ") + StellarNetMcpSettings.EndpointUrl : StellarNetMcpServer.LastError, ok);
+                RebuildAll();
+            }));
+
+            if (manualMode)
+            {
+                left.Add(CreateSmallButton(T("自动", "Auto"), BgPill, () =>
+                {
+                    StellarNetMcpSettings.UseCustomPort = false;
+                    bool ok = StellarNetMcpServer.Restart();
+                    Notify(ok ? T("已切回自动端口池 (9900-9909): ", "Switched to auto pool (9900-9909): ") + StellarNetMcpSettings.EndpointUrl : StellarNetMcpServer.LastError, ok);
+                    RebuildAll();
+                }));
+            }
 
             left.Add(CreateSmallButton(T("复制 URL", "Copy URL"), BgPill, () =>
             {
@@ -651,10 +684,31 @@ namespace StellarNet.Lite.Editor.ControlCenter
             presetCard.Add(presetRow);
             _bodyHost.Add(presetCard);
 
-            // 细粒度白名单 + 端口配置
+            // 细粒度白名单 + 端口配置（默认 9900~9909 自动顺延，同时支持手动指定端口）
             var detailCard = CreateCard(T("服务监听端口与细粒度权限白名单", "Listener Port & Granular Allowlist"));
 
-            var portField = new IntegerField(T("本地监听端口 (127.0.0.1)", "Local Port (127.0.0.1)")) { value = StellarNetMcpSettings.Port };
+            var portHint = new Label(T(
+                "默认模式自动在 9900–9909 范围内顺延选择首个空闲端口（9900 被占用则启用 9901...，多开 Unity 零冲突）；勾选下方开关或直接填写端口即可手动固定端口。",
+                "Default mode automatically picks the first free port in 9900–9909 (if 9900 is occupied, falls back to 9901...). Enable manual mode below to bind a specific port."));
+            portHint.style.fontSize = 11f;
+            portHint.style.color = TextMuted;
+            portHint.style.whiteSpace = WhiteSpace.Normal;
+            portHint.style.marginBottom = 6f;
+            detailCard.Add(portHint);
+
+            var customPortToggle = new Toggle(T("手动指定端口 (关闭则自动使用 9900–9909 空闲端口)", "Use Custom Manual Port (unchecked = Auto 9900–9909)"))
+            {
+                value = StellarNetMcpSettings.UseCustomPort
+            };
+            detailCard.Add(customPortToggle);
+
+            var portField = new IntegerField(T("手动端口号 (127.0.0.1)", "Manual Port (127.0.0.1)")) { value = StellarNetMcpSettings.Port };
+            portField.SetEnabled(StellarNetMcpSettings.UseCustomPort);
+            customPortToggle.RegisterValueChangedCallback(e =>
+            {
+                StellarNetMcpSettings.UseCustomPort = e.newValue;
+                portField.SetEnabled(e.newValue);
+            });
             detailCard.Add(portField);
 
             AddPermToggle(detailCard, T("打开 Unity 时自动启动 MCP (AutoStart)", "Auto-Start MCP with Unity Editor"), StellarNetMcpSettings.AutoStart, v => StellarNetMcpSettings.AutoStart = v);
@@ -666,12 +720,23 @@ namespace StellarNet.Lite.Editor.ControlCenter
             AddPermToggle(detailCard, T("允许控制 Multi-Play 联调 (AllowMultiPlay)", "Allow Multi-Play Control"), StellarNetMcpSettings.AllowMultiPlay, v => StellarNetMcpSettings.AllowMultiPlay = v);
             AddPermToggle(detailCard, T("允许导出服务端与控制构建 (AllowServerExport)", "Allow Server Export & Build"), StellarNetMcpSettings.AllowServerExport, v => { StellarNetMcpSettings.AllowServerExport = v; StellarNetMcpSettings.AllowBuildAndConsole = v; });
 
-            var btnRow = new VisualElement { style = { flexDirection = FlexDirection.Row, marginTop = 10f } };
-            btnRow.Add(CreateSmallButton(T("应用端口并重启 MCP", "Apply Port & Restart MCP"), AccentGreen, () =>
+            var btnRow = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap, marginTop = 10f } };
+            btnRow.Add(CreateSmallButton(T("应用端口配置并重启 MCP", "Apply Port & Restart MCP"), AccentGreen, () =>
             {
-                StellarNetMcpSettings.Port = portField.value;
+                StellarNetMcpSettings.UseCustomPort = customPortToggle.value;
+                if (customPortToggle.value)
+                {
+                    StellarNetMcpSettings.Port = portField.value;
+                }
                 bool ok = StellarNetMcpServer.Restart();
                 Notify(ok ? T("MCP 已重启于: ", "MCP restarted at: ") + StellarNetMcpSettings.EndpointUrl : StellarNetMcpServer.LastError, ok);
+                RebuildAll();
+            }));
+            btnRow.Add(CreateSmallButton(T("恢复默认自动端口 (9900–9909)", "Reset to Auto 9900–9909"), AccentBlue, () =>
+            {
+                StellarNetMcpSettings.UseCustomPort = false;
+                bool ok = StellarNetMcpServer.Restart();
+                Notify(ok ? T("已恢复自动端口池并启动于: ", "Reset to auto port pool at: ") + StellarNetMcpSettings.EndpointUrl : StellarNetMcpServer.LastError, ok);
                 RebuildAll();
             }));
             detailCard.Add(btnRow);
@@ -893,13 +958,16 @@ namespace StellarNet.Lite.Editor.ControlCenter
             footer.style.paddingTop = 8f;
             footer.style.marginTop = 10f;
 
-            var ver = new Label("StellarNet MCP v2.2.0  •  18 Tools · 4 Resources · 3 Prompts");
+            var ver = new Label("StellarNet MCP v2.0.1  •  18 Tools · 4 Resources · 3 Prompts");
             ver.style.fontSize = 11f;
             ver.style.color = TextMuted;
             footer.Add(ver);
 
+            string portTag = StellarNetMcpSettings.UseCustomPort
+                ? $"{StellarNetMcpSettings.EffectivePort} (Manual)"
+                : $"{StellarNetMcpSettings.EffectivePort} (Auto 9900-9909)";
             var pill = CreatePill(
-                $"Calls: {stats.Total}  |  Avg: {stats.AvgMs:F1}ms  |  Port: {StellarNetMcpSettings.Port}",
+                $"Calls: {stats.Total}  |  Avg: {stats.AvgMs:F1}ms  |  Port: {portTag}",
                 BgPill,
                 new Color(0.75f, 0.88f, 1f));
             footer.Add(pill);

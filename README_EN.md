@@ -27,7 +27,7 @@
   - **StateSync 2.0**: Dirty-mask delta encoding, Smallest-Three quaternion compression (56% smaller), 2D spatial grid AOI (`SpatialGridAoi`), client prediction & reconciliation buffer.
   - **Lockstep**: Deterministic Q32.32 `Fix64` / `FixVec3` / `DeterministicRandom`, pluggable `ILockstepPhysicsWorld` (built-in `DeterministicCollisionWorld`, ready for `bepuphysics1int` / fixed-point Box2D), catch-up frame replay, and real-time `StateHash` desync detection.
 - **Server-Only Persistence**: `IRepository<T>` with optimistic-lock CAS, `InMemory` (with optional JSON disk snapshots), `MySQL` (`MySqlConnector`), `MongoDB` (`MongoDB.Driver`), `MemoryCacheProvider`, and write-behind `DirtyEntityFlusher<T>`. Zero DB DLLs ever enter Unity client builds.
-- **UI Toolkit Control Center & Built-in MCP Server**: 7-tab modern Editor dashboard + Streamable HTTP MCP server (`http://127.0.0.1:8095/mcp`) with ReadOnly mode, granular tool permissions, audit logs, and one-click AI Skill installation (`Skills~/SKILL.md`).
+- **UI Toolkit Control Center & Built-in MCP Studio**: Single-entry `StellarNetLite -> Control Center` with a UnitySkills-inspired MCP Studio (auto port pool `9900–9909` with fallback + manual port override, 18 Tools + 4 Resources + 3 Prompts, in-editor test runner, 3-tier security presets, audit analytics, and one-click AI Skill installation for Antigravity / Claude Code / Cursor / Codex).
 
 ## Installation via Unity Package Manager (Git URL)
 

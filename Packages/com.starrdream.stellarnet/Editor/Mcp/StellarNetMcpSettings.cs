@@ -14,6 +14,8 @@ namespace StellarNet.Lite.Editor.Mcp
     public static class StellarNetMcpSettings
     {
         private const string Prefix = "StellarNet.Mcp.";
+        public const int DefaultPortRangeStart = 9900;
+        public const int DefaultPortRangeEnd = 9909;
 
         public static bool AutoStart
         {
@@ -21,10 +23,32 @@ namespace StellarNet.Lite.Editor.Mcp
             set => EditorPrefs.SetBool(Prefix + "AutoStart", value);
         }
 
+        /// <summary>
+        /// false（默认）：按 9900~9909 顺序自动挑选空闲端口（9900 被占用自动顺延 9901...）；
+        /// true：严格使用用户手动指定的 Port 端口。
+        /// </summary>
+        public static bool UseCustomPort
+        {
+            get => EditorPrefs.GetBool(Prefix + "UseCustomPort", false);
+            set => EditorPrefs.SetBool(Prefix + "UseCustomPort", value);
+        }
+
         public static int Port
         {
-            get => Mathf.Clamp(EditorPrefs.GetInt(Prefix + "Port", 8095), 1024, 65535);
-            set => EditorPrefs.SetInt(Prefix + "Port", Mathf.Clamp(value, 1024, 65535));
+            get => Mathf.Clamp(EditorPrefs.GetInt(Prefix + "CustomPort", DefaultPortRangeStart), 1024, 65535);
+            set => EditorPrefs.SetInt(Prefix + "CustomPort", Mathf.Clamp(value, 1024, 65535));
+        }
+
+        public static int EffectivePort
+        {
+            get
+            {
+                if (StellarNetMcpServer.IsRunning && StellarNetMcpServer.ActivePort > 0)
+                {
+                    return StellarNetMcpServer.ActivePort;
+                }
+                return UseCustomPort ? Port : DefaultPortRangeStart;
+            }
         }
 
         public static bool ReadOnlyMode
@@ -75,8 +99,8 @@ namespace StellarNet.Lite.Editor.Mcp
             set => EditorPrefs.SetBool(Prefix + "AuditLoggingEnabled", value);
         }
 
-        public static string EndpointUrl => $"http://127.0.0.1:{Port}/mcp";
-        public static string HealthUrl => $"http://127.0.0.1:{Port}/health";
+        public static string EndpointUrl => $"http://127.0.0.1:{EffectivePort}/mcp";
+        public static string HealthUrl => $"http://127.0.0.1:{EffectivePort}/health";
 
         /// <summary>
         /// 返回指定 AI 客户端在当前 Unity 工程中的 Skill 目标完整路径。

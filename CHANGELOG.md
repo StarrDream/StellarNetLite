@@ -2,6 +2,14 @@
 
 All notable changes to **StellarNet Lite** are documented in this file.
 
+## [2.0.1] - 2026-12-28
+
+### Added & Improved
+- **MCP Smart Port Pool (`9900–9909`) & Manual Override**: `StellarNetMcpServer` now automatically scans ports `9900` through `9909` by default (automatically falling back to `9901` if `9900` is occupied for multi-Editor setups) while also supporting direct manual port entry and one-click switching right in the MCP Studio Topbar and Permissions tab.
+- **UnitySkills-Style MCP & AI Skills Studio**: Redesigned the Control Center MCP tab with a persistent live status topbar, 25-item searchable Tools/Resources/Prompts catalog with in-editor live test runner, live AI client skill install detection (Antigravity / Claude Code / Cursor / Codex), 3-tier security presets, and 4-KPI analytics + audit log table.
+- **Commercial Production Hardening**: Added AES-256-CBC + HMAC-SHA256 authenticated anti-replay `PacketCipher`, fixed-size 25B/24B `BinarySyncCodec`, `ConnectionRateLimiter`, `MovementAntiCheatValidator`, `LockstepSnapshotRingBuffer` + `WeakNetworkSimulator`, `WriteBehindEntityStore<T>` with striped locks & CAS retry, daily `RollingFileLogSink`, Prometheus `/metrics` + `/healthz` + `/readyz`, graceful SIGINT/SIGTERM shutdown, Docker/systemd deployment templates, and `--benchmark` soak test CLI.
+- **On-Demand Pure C# Console Server & Demo Polish**: Added `--services statesync|lockstep|http|core` selective startup and one-click `dotnet publish`, stage-clear Lockstep loop with ambient-only Bots, interactive Replay scrubber/speed bar, and 30Hz velocity dead-reckoning StateSync.
+
 ## [2.0.0] - 2026-12-28
 
 ### Added

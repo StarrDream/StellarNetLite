@@ -24,7 +24,7 @@
 - **零断线服务端热更新（代码 + 配置）**：基于 `.NET 8` 可卸载 `AssemblyLoadContext(isCollectible: true)` + `HotfixScope` 托管机制，实现业务 `Hotfix.dll` 在线原子切换、玩家不断线、旧 ALC 被 GC 彻底回收；配置支持 `FileSystemWatcher` 原子快照热更与非法自动回滚。
 - **三大同步模式开箱即用**：**HTTP 弱联网**（鉴权/幂等防重/重试）、**状态同步 2.0**（30Hz AOI 空间网格 + Smallest-Three 28B 量化 + 速度航位外推低延迟校正）、**帧同步 Lockstep**（纯整型 Q32.32 `Fix64` + 确定性碰撞 + 可插拔 `ILockstepPhysicsWorld` + **长对局快照截断重连** + **进度条拖动/倍速回放** + `StateHash` 诊断）。
 - **商业化生产级加固**：内置 **AES-256-CBC + HMAC-SHA256 认证防重放加密**、25B/24B 零 JSON 二进制编解码、**令牌桶限流 & 移动反作弊**、**分段锁 + CAS 自动重试 Write-Behind 落库**、**滚动文件日志 + Prometheus `/metrics` & `/healthz`/`/readyz` + 优雅停服**，以及一键 `--benchmark` 压测基线（详见 [ProductionHardeningGuide.md](Packages/com.starrdream.stellarnet/Docs/ProductionHardeningGuide.md)）。
-- **原生 AI MCP 工作台 + 现代 UI Toolkit 控制台**：Unity 菜单栏单入口 `StellarNetLite -> Control Center`，内置参考 UnitySkills 设计的 MCP 工作台（`http://127.0.0.1:8095/mcp`，18 Tools + 4 Resources + 3 Prompts、编辑器内一键试跑、3 档安全策略、实时审计统计与 Antigravity / Claude Code / Cursor / Codex 一键安装 Skills）。
+- **原生 AI MCP 工作台 + 现代 UI Toolkit 控制台**：Unity 菜单栏单入口 `StellarNetLite -> Control Center`，内置参考 UnitySkills 设计的 MCP 工作台（默认自动端口池 `9900–9909` 顺延防冲突，同时支持手动自定义端口；18 Tools + 4 Resources + 3 Prompts、编辑器内一键试跑、3 档安全策略、实时审计统计与 Antigravity / Claude Code / Cursor / Codex 一键安装 Skills）。
 
 ---
 
@@ -33,7 +33,7 @@
 ```mermaid
 flowchart LR
     subgraph Unity["Unity 工程 (2022.3 LTS ~ 6+)"]
-        Control["UI Toolkit 控制台 & MCP (:8095)"]
+        Control["UI Toolkit 控制台 & MCP (:9900-9909)"]
         MultiPlay["Editor Multi-Play (1 Server + N Clients)"]
         Client["Client Runtime & Extensions"]
         Gen["Assets/StellarNetLiteGenerated (自注册)"]
@@ -73,7 +73,7 @@ flowchart LR
 https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.stellarnet#v2
 ```
 
-> 锁定正式发行版本时可将 `#v2` 替换为具体 Tag（如 `#v2.0.0`）。
+> 锁定正式发行版本时可将 `#v2` 替换为具体 Tag（如 `#v2.0.1`）。
 
 ### 或手动写入 `Packages/manifest.json`
 
