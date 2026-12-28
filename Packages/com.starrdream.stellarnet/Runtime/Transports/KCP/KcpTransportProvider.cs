@@ -50,8 +50,8 @@ namespace StellarNet.Lite.Transports.KCP
             Interval: 10,
             FastResend: 2,
             CongestionWindow: false,
-            SendWindowSize: 4096,
-            ReceiveWindowSize: 4096,
+            SendWindowSize: 256,
+            ReceiveWindowSize: 256,
             Timeout: 10000,
             MaxRetransmits: 40
         );
@@ -104,7 +104,7 @@ namespace StellarNet.Lite.Transports.KCP
 
         private string DescribeKcpRuntime()
         {
-            return $"NoDelay:True, Interval:10, FastResend:2, CongestionWindow:False, SendWindow:4096, ReceiveWindow:4096, RecvBuffer:{1024 * 1024 * 8}, SendBuffer:{1024 * 1024 * 8}, Timeout:10000, MaxRetransmits:40";
+            return $"NoDelay:{KcpConfig.NoDelay}, Interval:{KcpConfig.Interval}, FastResend:{KcpConfig.FastResend}, CongestionWindow:{KcpConfig.CongestionWindow}, SendWindow:{KcpConfig.SendWindowSize}, ReceiveWindow:{KcpConfig.ReceiveWindowSize}, RecvBuffer:{KcpConfig.RecvBufferSize}, SendBuffer:{KcpConfig.SendBufferSize}, Timeout:{KcpConfig.Timeout}, MaxRetransmits:{KcpConfig.MaxRetransmits}";
         }
 
         public void PumpServer()

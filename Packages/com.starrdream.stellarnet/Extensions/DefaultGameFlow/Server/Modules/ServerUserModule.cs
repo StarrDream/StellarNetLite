@@ -12,6 +12,12 @@ namespace StellarNet.Lite.Server.Modules
     [ServerModule("ServerUserModule", "用户鉴权与登录模块")]
     public sealed class ServerUserModule
     {
+        /// <summary>
+        /// 可插拔登录鉴权钩子（纯底座扩展点，由业务层在启动时注入 JWT / 平台票据 / 数据库校验逻辑）。
+        /// 未设置时默认仅校验账号非空与最低版本号。
+        /// </summary>
+        public static Func<Session, C2S_Login, (bool Allowed, string RejectReason)> CustomAuthValidator { get; set; }
+
         // 当前服务端应用实例。
         private readonly ServerApp _app;
 
@@ -82,6 +88,20 @@ namespace StellarNet.Lite.Server.Modules
                 return;
             }
 
+            // 业务自定义鉴权钩子（在顶号和创建正式 Session 之前拦截非法登录）
+            var validator = CustomAuthValidator;
+            if (validator != null)
+            {
+                var (allowed, rejectReason) = validator(session, msg);
+                if (!allowed)
+                {
+                    string reason = string.IsNullOrWhiteSpace(rejectReason) ? "鉴权未通过" : rejectReason;
+                    _app.SendMessageToSession(session, new S2C_LoginResult { Success = false, Reason = reason });
+                    NetLogger.LogWarning("ServerUserModule", $"登录拒绝(自定义鉴权): {reason}", sessionId: session.SessionId, extraContext: $"AccountId:{accountId}");
+                    return;
+                }
+            }
+
             Session oldSession = _app.GetSessionByAccountId(accountId);
             if (oldSession != null)
             {
@@ -128,13 +148,13 @@ namespace StellarNet.Lite.Server.Modules
                     oldSession.CurrentRoomId,
                     oldSession.SessionId,
                     $"AccountId:{accountId}, ConnectionId:{session.ConnectionId}");
-                ServerLobbyModule.BroadcastOnlinePlayerList(_app);
+                ServerLobbyModule.BroadcastPlayerStateChange(_app, oldSession, false);
                 return;
             }
 
             _app.RemoveSession(session.SessionId);
 
-                var authSession = new Session(session.SessionId, accountId, session.ConnectionId, _app.CurrentRealtimeSinceStartup);
+            var authSession = new Session(session.SessionId, accountId, session.ConnectionId, _app.CurrentRealtimeSinceStartup);
             authSession.ResetSeq(session.LastReceivedSeq);
             _app.RegisterSession(authSession);
 
@@ -147,7 +167,7 @@ namespace StellarNet.Lite.Server.Modules
                 "首次登录完成",
                 sessionId: authSession.SessionId,
                 extraContext: $"AccountId:{accountId}");
-            ServerLobbyModule.BroadcastOnlinePlayerList(_app);
+            ServerLobbyModule.BroadcastPlayerStateChange(_app, authSession, false);
         }
 
         /// <summary>

@@ -14,6 +14,17 @@ namespace StellarNet.Lite.Server.Modules
     [ServerModule("ServerLobbyModule", "大厅信息与全局社交模块")]
     public sealed class ServerLobbyModule
     {
+        /// <summary>
+        /// 允许自动广播在线玩家变化的大厅人数上限（防止千人级并发时大厅广播退化为广播风暴）。
+        /// 超过阈值后改为客户端按需拉取，0 表示完全关闭自动推送。
+        /// </summary>
+        public static int MaxAutoBroadcastLobbySessions { get; set; } = 200;
+
+        /// <summary>
+        /// 全量在线列表单次广播阈值；超过该人数时自动降级跳过全量广播，避免 O(N^2) 带宽雪崩。
+        /// </summary>
+        public static int MaxFullListBroadcastSessions { get; set; } = 64;
+
         private readonly ServerApp _app;
 
         public ServerLobbyModule(ServerApp app)
@@ -134,6 +145,12 @@ namespace StellarNet.Lite.Server.Modules
                 return;
             }
 
+            // 超过阈值禁止全量 O(N^2) 广播，保护高并发带宽与 GC
+            if (app.Sessions.Count > MaxFullListBroadcastSessions)
+            {
+                return;
+            }
+
             S2C_OnlinePlayerListSync response = BuildOnlinePlayerListResponse(app);
             if (response == null)
             {
@@ -144,7 +161,7 @@ namespace StellarNet.Lite.Server.Modules
             foreach (KeyValuePair<string, Session> kvp in app.Sessions)
             {
                 Session session = kvp.Value;
-                if (session != null && session.IsOnline)
+                if (session != null && session.IsOnline && string.IsNullOrEmpty(session.CurrentRoomId))
                 {
                     app.SendMessageToSession(session, response);
                 }
@@ -155,7 +172,11 @@ namespace StellarNet.Lite.Server.Modules
         {
             if (app == null || targetSession == null)
             {
-                NetLogger.LogError("ServerLobbyModule", "增量广播玩家状态失败: 参数为空");
+                return;
+            }
+
+            if (MaxAutoBroadcastLobbySessions <= 0 || app.Sessions.Count > MaxAutoBroadcastLobbySessions)
+            {
                 return;
             }
 
@@ -165,10 +186,11 @@ namespace StellarNet.Lite.Server.Modules
                 Player = BuildPlayerInfo(targetSession)
             };
 
+            // 仅推送给当前处在大厅的在线玩家（避免打扰房间内对局中的玩家）
             foreach (var kvp in app.Sessions)
             {
                 Session session = kvp.Value;
-                if (session != null && session.IsOnline)
+                if (session != null && session.IsOnline && string.IsNullOrEmpty(session.CurrentRoomId))
                 {
                     app.SendMessageToSession(session, syncMsg);
                 }

@@ -133,6 +133,7 @@ namespace StellarNet.ServerHost
 
             serverContext.OnServerCreated += app =>
             {
+                app.ConfigureRateLimiter(profile.RateLimitPacketsPerSec);
                 app.RoomMembershipNotifier = StellarNet.Lite.Server.Infrastructure.DefaultRoomMembershipNotifier.Instance;
 #if !STELLARNET_NO_REPLAY
                 StellarNet.Lite.Server.Infrastructure.ServerReplayStorage.InitializePaths(dataDir);
@@ -140,11 +141,11 @@ namespace StellarNet.ServerHost
 #endif
             };
 
-            serverContext.OnSessionStateChanged += _ =>
+            serverContext.OnSessionStateChanged += session =>
             {
-                if (serverContext.App != null)
+                if (serverContext.App != null && session != null)
                 {
-                    StellarNet.Lite.Server.Modules.ServerLobbyModule.BroadcastOnlinePlayerList(serverContext.App);
+                    StellarNet.Lite.Server.Modules.ServerLobbyModule.BroadcastPlayerStateChange(serverContext.App, session, !session.IsOnline);
                 }
             };
 
@@ -192,6 +193,22 @@ namespace StellarNet.ServerHost
                 var hs = new HttpWeakNetDemoServer(dbService, httpPort, string.IsNullOrWhiteSpace(profile.HttpBindHost) ? "127.0.0.1" : profile.HttpBindHost);
                 hs.Start();
                 httpDemoServer = hs;
+            }
+#endif
+
+#if !STELLARNET_NO_HTTP
+            // 正式环境纯底座 HTTP 弱网宿主：不内置任何 Demo 业务逻辑，仅挂载业务层通过 DefaultConfigureHttpRouterAction 注册的路由
+            if (profile.EnableHttpWeakNet && httpDemoServer == null && httpPort > 0)
+            {
+                var prodHttpRouter = new StellarNet.Lite.HttpWeakNet.Server.HttpWeakNetRouter();
+                prodHttpRouter.RegisterGet("/health", _ => System.Threading.Tasks.Task.FromResult(new { status = "ok" }), allowAnonymous: true);
+                StellarNetServerContext.DefaultConfigureHttpRouterAction?.Invoke(prodHttpRouter);
+                var prodHttpHost = new StellarNet.Lite.HttpWeakNet.Server.HttpWeakNetListenerHost(
+                    prodHttpRouter,
+                    httpPort,
+                    string.IsNullOrWhiteSpace(profile.HttpBindHost) ? "127.0.0.1" : profile.HttpBindHost);
+                prodHttpHost.Start();
+                httpDemoServer = prodHttpHost;
             }
 #endif
 

@@ -17,6 +17,11 @@ namespace StellarNet.Lite.Shared.Protocol
         /// 客户端版本号。
         /// </summary>
         public string ClientVersion;
+
+        /// <summary>
+        /// 可选鉴权票据（供业务层通过 ServerUserModule.CustomAuthValidator 校验 JWT / 平台 Token / 密码哈希）。
+        /// </summary>
+        public string Token;
     }
 
     /// <summary>

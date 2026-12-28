@@ -11,12 +11,15 @@ using StellarNet.Lite.Lockstep.Shared.Physics;
 using StellarNet.Lite.Lockstep.Shared.Snapshot;
 using StellarNet.Lite.Server.Persistence;
 using StellarNet.Lite.Server.Security;
+using StellarNet.Lite.Shared.Core;
+using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Shared.Network;
 using StellarNet.Lite.Shared.Security;
 using Xunit;
 
 namespace StellarNet.Core.Tests
 {
+    [Collection("StellarNetRuntime")]
     public sealed class ProductionHardeningTests
     {
         private sealed class WalletDoc : IEntityDocument
@@ -293,6 +296,148 @@ namespace StellarNet.Core.Tests
             int flushed = await store.FlushAllAsync();
             Assert.Equal(1, flushed);
             Assert.Equal(200, (await repo.GetAsync("player_rich")).Score);
+        }
+
+        [Fact]
+        public void Production1000Ccu_LoginBurst_MaxConnections_AndRateLimiter_StayFastAndBounded()
+        {
+            var serializer = new LiteNetSerializer();
+            var typeToMeta = new Dictionary<Type, NetMessageMeta>
+            {
+                { typeof(StellarNet.Lite.Shared.Protocol.C2S_Login), new NetMessageMeta(100, NetScope.Global, NetDir.C2S) },
+                { typeof(StellarNet.Lite.Shared.Protocol.S2C_LoginResult), new NetMessageMeta(101, NetScope.Global, NetDir.S2C) },
+                { typeof(StellarNet.Lite.Shared.Protocol.S2C_GlobalPlayerStateIncrementalSync), new NetMessageMeta(213, NetScope.Global, NetDir.S2C) },
+                { typeof(StellarNet.Lite.Shared.Protocol.S2C_OnlinePlayerListSync), new NetMessageMeta(212, NetScope.Global, NetDir.S2C) }
+            };
+            var idToType = new Dictionary<int, Type>
+            {
+                { 100, typeof(StellarNet.Lite.Shared.Protocol.C2S_Login) },
+                { 101, typeof(StellarNet.Lite.Shared.Protocol.S2C_LoginResult) },
+                { 213, typeof(StellarNet.Lite.Shared.Protocol.S2C_GlobalPlayerStateIncrementalSync) },
+                { 212, typeof(StellarNet.Lite.Shared.Protocol.S2C_OnlinePlayerListSync) }
+            };
+            GeneratedRegistryHub.RegisterMessageMeta(typeToMeta, idToType);
+            GeneratedRegistryHub.RegisterUnauthenticatedGlobalC2S(new[] { 100 });
+            NetMessageMapper.Reload();
+
+            using var swSwitch = new StellarNet.Lite.Transports.InMemory.InMemoryNetworkSwitch();
+            var serverTransport = swSwitch.CreateServerTransport();
+            var cfg = new NetConfig { MaxConnections = 1000, TickRate = 60, MinClientVersion = "0.0.1" };
+            var app = new StellarNet.Lite.Server.Core.ServerApp(serverTransport, serializer, cfg);
+            try
+            {
+                app.ConfigureRateLimiter(packetsPerSecond: 60, maxPacketBytes: 16384, strikesBeforeKick: 10);
+                app.RegisterUnauthenticatedGlobalProtocol(100);
+
+                var userMod = new StellarNet.Lite.Server.Modules.ServerUserModule(app);
+                app.RegisterGlobalModule(userMod);
+                app.GlobalDispatcher.Register(100, (session, packet) =>
+                {
+                    if (serializer.Deserialize(packet.Payload, packet.PayloadOffset, packet.PayloadLength, typeof(StellarNet.Lite.Shared.Protocol.C2S_Login))
+                        is StellarNet.Lite.Shared.Protocol.C2S_Login req)
+                    {
+                        userMod.OnC2S_Login(session, req);
+                    }
+                });
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 1; i <= 1000; i++)
+                {
+                    byte[] payload = serializer.Serialize(new StellarNet.Lite.Shared.Protocol.C2S_Login
+                    {
+                        AccountId = $"Player_{i:D4}",
+                        ClientVersion = "0.0.1"
+                    });
+                    app.OnReceivePacket(i, new Packet(1, 100, NetScope.Global, string.Empty, payload, 0, payload.Length));
+                }
+                app.FlushOutboundPackets();
+                sw.Stop();
+
+                Assert.Equal(1000, app.Sessions.Count);
+                Assert.True(sw.ElapsedMilliseconds < 3000, $"1000-CCU login burst took too long: {sw.ElapsedMilliseconds}ms");
+
+                // 第 1001 个连接必须被 MaxConnections 硬上限拒绝
+                byte[] extraPayload = serializer.Serialize(new StellarNet.Lite.Shared.Protocol.C2S_Login { AccountId = "Overflow_1001", ClientVersion = "0.0.1" });
+                app.OnReceivePacket(1001, new Packet(1, 100, NetScope.Global, string.Empty, extraPayload, 0, extraPayload.Length));
+                Assert.Equal(1000, app.Sessions.Count);
+                Assert.Equal(1, app.RejectedConnectionsCount);
+
+                // 单连接高频刷包必须触发 RateLimiter 丢弃与踢出
+                for (int f = 0; f < 150; f++)
+                {
+                    app.OnReceivePacket(1, new Packet((uint)(f + 2), 100, NetScope.Global, string.Empty, extraPayload, 0, extraPayload.Length));
+                }
+                Assert.True(app.RateLimiter.TotalDropped > 0);
+                Assert.True(app.RateLimiter.TotalKicks >= 1);
+            }
+            finally
+            {
+                app.Dispose();
+            }
+        }
+
+        [Fact]
+        public void ServerUserModule_CustomAuthValidator_BlocksInvalidTokenAndAllowsValidToken()
+        {
+            var serializer = new LiteNetSerializer();
+            GeneratedRegistryHub.RegisterMessageMeta(
+                new Dictionary<Type, NetMessageMeta>
+                {
+                    { typeof(StellarNet.Lite.Shared.Protocol.C2S_Login), new NetMessageMeta(100, NetScope.Global, NetDir.C2S) },
+                    { typeof(StellarNet.Lite.Shared.Protocol.S2C_LoginResult), new NetMessageMeta(101, NetScope.Global, NetDir.S2C) },
+                    { typeof(StellarNet.Lite.Shared.Protocol.S2C_GlobalPlayerStateIncrementalSync), new NetMessageMeta(213, NetScope.Global, NetDir.S2C) }
+                },
+                new Dictionary<int, Type>
+                {
+                    { 100, typeof(StellarNet.Lite.Shared.Protocol.C2S_Login) },
+                    { 101, typeof(StellarNet.Lite.Shared.Protocol.S2C_LoginResult) },
+                    { 213, typeof(StellarNet.Lite.Shared.Protocol.S2C_GlobalPlayerStateIncrementalSync) }
+                });
+            NetMessageMapper.Reload();
+
+            using var swSwitch = new StellarNet.Lite.Transports.InMemory.InMemoryNetworkSwitch();
+            var serverTransport = swSwitch.CreateServerTransport();
+            var app = new StellarNet.Lite.Server.Core.ServerApp(serverTransport, serializer, new NetConfig { MaxConnections = 100, MinClientVersion = "0.0.1" });
+            var userMod = new StellarNet.Lite.Server.Modules.ServerUserModule(app);
+
+            try
+            {
+                StellarNet.Lite.Server.Modules.ServerUserModule.CustomAuthValidator = (_, req) =>
+                    req.Token == "valid-jwt-123" ? (true, null) : (false, "Token 无效");
+
+                var badSession = new StellarNet.Lite.Server.Core.Session("s1", "UNAUTH", 1, 0f);
+                app.RegisterSession(badSession);
+                userMod.OnC2S_Login(badSession, new StellarNet.Lite.Shared.Protocol.C2S_Login { AccountId = "Alice", ClientVersion = "0.0.1", Token = "wrong" });
+                Assert.Null(app.GetSessionByAccountId("Alice"));
+
+                userMod.OnC2S_Login(badSession, new StellarNet.Lite.Shared.Protocol.C2S_Login { AccountId = "Alice", ClientVersion = "0.0.1", Token = "valid-jwt-123" });
+                Assert.NotNull(app.GetSessionByAccountId("Alice"));
+            }
+            finally
+            {
+                StellarNet.Lite.Server.Modules.ServerUserModule.CustomAuthValidator = null;
+                app.Dispose();
+            }
+        }
+
+        [Fact]
+        public void LockstepFrameServer_BoundedHistoryWindow_PreventsUnboundedMemoryGrowth()
+        {
+            var server = new LockstepFrameServer(logicTickRate: 20) { MaxRetainedHistoryFrames = 100 };
+            server.RegisterPlayer(1);
+
+            for (int f = 1; f <= 600; f++)
+            {
+                server.SealNextFrame();
+            }
+
+            Assert.Equal(600, server.CurrentFrameId);
+            Assert.True(server.FrameHistory.Count <= 356, $"Expected bounded frame history, got {server.FrameHistory.Count}");
+
+            List<LockstepFrameData> catchUp = server.GetCatchUpFrames(fromFrameIdExclusive: 550, maxCount: 200);
+            Assert.Equal(50, catchUp.Count);
+            Assert.Equal(551, catchUp[0].FrameId);
+            Assert.Equal(600, catchUp[49].FrameId);
         }
     }
 }

@@ -23,10 +23,13 @@ namespace StellarNet.Lite.Server.Core
         public ServerRoomScheduler RoomScheduler { get; private set; }
         public IRoomRecordingService RoomRecordingService { get; set; }
         public IRoomMembershipNotifier RoomMembershipNotifier { get; set; }
+        public StellarNet.Lite.Server.Security.ConnectionRateLimiter RateLimiter { get; set; }
+        public long RejectedConnectionsCount => _rejectedConnectionsCount;
 
         private readonly INetworkTransport _transport;
         private readonly INetSerializer _serializer;
         private readonly ServerOutboundDispatcher _outboundDispatcher = new ServerOutboundDispatcher();
+        private long _rejectedConnectionsCount;
 
         #region 核心状态字典 (路由索引)
         private readonly Dictionary<string, Session> _sessions = new Dictionary<string, Session>();
@@ -59,6 +62,24 @@ namespace StellarNet.Lite.Server.Core
         public void AttachRoomScheduler(ServerRoomScheduler scheduler)
         {
             RoomScheduler = scheduler;
+        }
+
+        /// <summary>
+        /// 为核心主服启用连接级令牌桶限流防护（纯底座能力，业务零侵入）。
+        /// </summary>
+        public void ConfigureRateLimiter(int packetsPerSecond, int maxPacketBytes = 65536, int strikesBeforeKick = 15)
+        {
+            if (packetsPerSecond <= 0)
+            {
+                RateLimiter = null;
+                return;
+            }
+
+            RateLimiter = new StellarNet.Lite.Server.Security.ConnectionRateLimiter(
+                packetsPerSecond: packetsPerSecond,
+                burstCapacity: Math.Max(packetsPerSecond * 1.5, packetsPerSecond + 20),
+                maxPacketBytes: maxPacketBytes,
+                strikesBeforeKick: strikesBeforeKick);
         }
 
         public void FlushOutboundPackets()
@@ -202,9 +223,34 @@ namespace StellarNet.Lite.Server.Core
         {
             if (_isDisposed) return;
 
+            var limiter = RateLimiter;
+            if (limiter != null)
+            {
+                var decision = limiter.Evaluate(connectionId, Math.Max(1, packet.PayloadLength));
+                if (decision == StellarNet.Lite.Server.Security.RateLimitDecision.Kick)
+                {
+                    Session badSession = TryGetSessionByConnectionId(connectionId);
+                    NetLogger.LogWarning("ServerApp", $"触发防刷包限流踢出: ConnId:{connectionId}, MsgId:{packet.MsgId}", "-", badSession?.SessionId ?? "-");
+                    if (badSession != null) UnbindConnection(badSession);
+                    else limiter.RemoveConnection(connectionId);
+                    return;
+                }
+                if (decision == StellarNet.Lite.Server.Security.RateLimitDecision.Drop)
+                {
+                    return;
+                }
+            }
+
             Session session = TryGetSessionByConnectionId(connectionId);
             if (session == null)
             {
+                if (Config != null && Config.MaxConnections > 0 && _connectionToSession.Count >= Config.MaxConnections)
+                {
+                    _rejectedConnectionsCount++;
+                    NetLogger.LogWarning("ServerApp", $"连接数已达上限({Config.MaxConnections})，已拒绝新连接: ConnId:{connectionId}");
+                    return;
+                }
+
                 session = new Session(Guid.NewGuid().ToString("N"), "UNAUTH", connectionId, CurrentRealtimeSinceStartup);
                 RegisterSession(session);
                 NetLogger.LogInfo("ServerApp", "接收到新连接，已分配匿名会话", "-", session.SessionId);
@@ -529,7 +575,9 @@ namespace StellarNet.Lite.Server.Core
         {
             if (_isDisposed || session == null || !session.IsOnline) return;
 
-            _connectionToSession.Remove(session.ConnectionId);
+            int oldConnId = session.ConnectionId;
+            _connectionToSession.Remove(oldConnId);
+            RateLimiter?.RemoveConnection(oldConnId);
             session.MarkOffline(CurrentUtcNow);
 
             if (!string.IsNullOrEmpty(session.CurrentRoomId))

@@ -27,5 +27,7 @@
     <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\HttpWeakNet\**\*.cs" LinkBase="Extensions\HttpWeakNet" />
     <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\StateSync\**\*.cs" LinkBase="Extensions\StateSync" />
     <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\Lockstep\**\*.cs" LinkBase="Extensions\Lockstep" />
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\DefaultGameFlow\Shared\**\*.cs" LinkBase="Extensions\DefaultGameFlow\Shared" />
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\DefaultGameFlow\Server\**\*.cs" LinkBase="Extensions\DefaultGameFlow\Server" />
   </ItemGroup>
 </Project>

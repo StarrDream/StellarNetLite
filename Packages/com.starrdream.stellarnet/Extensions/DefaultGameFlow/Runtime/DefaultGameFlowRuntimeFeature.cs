@@ -32,12 +32,12 @@ namespace StellarNet.Lite.Extensions.DefaultGameFlow.Runtime
         /// </summary>
         public override void OnServerSessionStateChanged(StellarNetAppManager appManager, ServerApp serverApp, Session session)
         {
-            if (serverApp == null)
+            if (serverApp == null || session == null)
             {
                 return;
             }
 
-            ServerLobbyModule.BroadcastOnlinePlayerList(serverApp);
+            ServerLobbyModule.BroadcastPlayerStateChange(serverApp, session, !session.IsOnline);
         }
 
         /// <summary>

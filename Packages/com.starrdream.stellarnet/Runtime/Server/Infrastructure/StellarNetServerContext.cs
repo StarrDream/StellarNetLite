@@ -30,6 +30,11 @@ namespace StellarNet.Lite.Server.Infrastructure
         public static Action<ServerRoomComponent, RoomDispatcher, Func<byte[], int, int, Type, object>> DefaultBindComponentAction { get; set; }
 
         /// <summary>
+        /// 可选 HTTP 弱网路由挂载点（纯底座扩展点，由业务代码在 [ModuleInitializer] 中注入并向 HttpWeakNetRouter 注册接口）。
+        /// </summary>
+        public static Action<object> DefaultConfigureHttpRouterAction { get; set; }
+
+        /// <summary>
         /// 上下文标识名（用于多实例日志与监控区分）。
         /// </summary>
         public string Name { get; }

@@ -2,6 +2,16 @@
 
 All notable changes to **StellarNet Lite** are documented in this file.
 
+## [2.1.1] - 2026-12-28
+
+### Hardened — Pure Base-Layer 1000-CCU Production Readiness
+- **Eliminated O(N²) Lobby Broadcast Storm**: Replaced full online player list broadcast on every login/disconnect with incremental lobby-only delta updates (`ServerLobbyModule.BroadcastPlayerStateChange`) with configurable auto-broadcast thresholds (`MaxAutoBroadcastLobbySessions = 200`, `MaxFullListBroadcastSessions = 64`).
+- **Core Base-Layer Rate Limiting & `MaxConnections` Enforcement**: Wired `ConnectionRateLimiter` (`ServerApp.ConfigureRateLimiter`) and strict `NetConfig.MaxConnections` capping directly into `ServerApp.OnReceivePacket`, with automatic bucket cleanup on `UnbindConnection`.
+- **Pluggable Login Auth Hook**: Added optional `Token` field to `C2S_Login` and `ServerUserModule.CustomAuthValidator` delegate hook so games can plug in JWT / platform ticket / DB credential verification cleanly without embedding business logic in the framework.
+- **Production Base HTTP Host Hook**: Added clean zero-demo `HttpWeakNetListenerHost` auto-startup in `Program.cs` when `EnableHttpWeakNet` is enabled, exposing `StellarNetServerContext.DefaultConfigureHttpRouterAction` for business routes.
+- **1000-CCU Memory & Long-Match Tuning**: Tuned KCP default per-connection window from `4096` to `256` (16x lower per-connection RAM at 1000 CCU) and added bounded sliding history window (`MaxRetainedHistoryFrames = 12000`) + hash pruning to `LockstepFrameServer`.
+- **Verified**: 20/20 xUnit tests passing (including 1000-CCU login burst + `MaxConnections` + rate limiter in 203ms), Unity Demo compile & PlayMode 0 errors, and `--benchmark` passing.
+
 ## [2.1.0] - 2026-12-28
 
 ### Refactored — Clean 3-Layer Architecture & Strict Client-Server Feature Parity

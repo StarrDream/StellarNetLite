@@ -21,6 +21,8 @@ namespace StellarNet.Lite.Lockstep.Server
         private readonly Dictionary<int, (int FirstPlayerId, ulong Hash)> _frameHashes = new Dictionary<int, (int, ulong)>();
 
         public int CurrentFrameId { get; private set; }
+        public int OldestRetainedFrameId { get; private set; } = 1;
+        public int MaxRetainedHistoryFrames { get; set; } = 12000; // 20Hz 下约保留 10 分钟完整帧历史，防止超长对局内存无限增长
         public ulong RandomSeed { get; }
         public int LogicTickRate { get; }
         public IReadOnlyList<LockstepFrameData> FrameHistory => _frameHistory;
@@ -87,6 +89,27 @@ namespace StellarNet.Lite.Lockstep.Server
 
             _pendingInputs.Clear();
             _frameHistory.Add(frame);
+
+            // 超长对局历史帧自动滑窗截断（防 OOM）
+            if (MaxRetainedHistoryFrames > 0 && _frameHistory.Count > MaxRetainedHistoryFrames + 256)
+            {
+                int removeCount = _frameHistory.Count - MaxRetainedHistoryFrames;
+                _frameHistory.RemoveRange(0, removeCount);
+                OldestRetainedFrameId = _frameHistory.Count > 0 ? _frameHistory[0].FrameId : CurrentFrameId + 1;
+            }
+
+            // 同步清理过期帧哈希缓存（只保留最近 256 帧）
+            if (_frameHashes.Count > 320)
+            {
+                int cutoff = CurrentFrameId - 256;
+                var stale = new List<int>(64);
+                foreach (var kv in _frameHashes)
+                {
+                    if (kv.Key < cutoff) stale.Add(kv.Key);
+                }
+                for (int i = 0; i < stale.Count; i++) _frameHashes.Remove(stale[i]);
+            }
+
             return frame;
         }
 
@@ -95,7 +118,7 @@ namespace StellarNet.Lite.Lockstep.Server
         /// </summary>
         public List<LockstepFrameData> GetCatchUpFrames(int fromFrameIdExclusive, int maxCount = 200)
         {
-            int startIdx = Math.Max(0, fromFrameIdExclusive);
+            int startIdx = Math.Max(0, fromFrameIdExclusive - (OldestRetainedFrameId - 1));
             if (startIdx >= _frameHistory.Count)
             {
                 return new List<LockstepFrameData>(0);
