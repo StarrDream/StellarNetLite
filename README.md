@@ -20,11 +20,11 @@
 
 **StellarNet Lite 2.0** 是一套面向 Unity（2022.3 LTS 至 Unity 6+）的工程级 C# 联机网络框架。相比 v1.x，2.0 完成了从“单工程源码目录”到**现代化 UPM 插件 + 独立 .NET 8 可热更服务端生态**的全面演进：
 
-- **Unity 统一开发 + 独立 .NET 8 服务端部署**：在 Unity 内一套 C# 代码同时写客户端与服务端；`Shared` / `Server` 严格开启 `noEngineReferences: true` 零引擎依赖，开发期在 Unity Editor 内同进程跑 `1 Server + N Clients` 秒级验证，发布时一键导出纯 `.NET 8` 无头服务端与 `Dockerfile`。
+- **Unity 统一开发 + 按需构建独立 .NET 8 服务端**：在 Unity 内一套 C# 代码同时写客户端与服务端；`Shared` / `Server` 严格开启 `noEngineReferences: true` 零引擎依赖，支持 `--services statesync|lockstep|http|core` 按需启动与一键 `dotnet publish` 构建独立 `.exe` 及 Docker/systemd 生产部署。
 - **零断线服务端热更新（代码 + 配置）**：基于 `.NET 8` 可卸载 `AssemblyLoadContext(isCollectible: true)` + `HotfixScope` 托管机制，实现业务 `Hotfix.dll` 在线原子切换、玩家不断线、旧 ALC 被 GC 彻底回收；配置支持 `FileSystemWatcher` 原子快照热更与非法自动回滚。
-- **三大同步模式开箱即用**：**HTTP 弱联网**（鉴权/幂等防重/重试）、**状态同步 2.0**（AOI 空间网格 + Smallest-Three 量化压缩 + 预测回滚校正）、**帧同步 Lockstep**（Q32.32 确定性定点数 `Fix64` + 内置确定性碰撞 + 可插拔 `ILockstepPhysicsWorld` + 断线追帧 + `StateHash` 不同步诊断）。
-- **服务端数据库与缓存适配层**：内置 `InMemory`（Editor 零配置直跑 + 本地 JSON 落盘）、`MySQL`（`MySqlConnector`）、`MongoDB`（官方驱动）与 `DirtyEntityFlusher` 异步批落盘，严格隔离在服务端侧，**Unity 客户端零数据库 DLL 污染**。
-- **原生 AI MCP + 现代化 UI Toolkit 控制台**：内置标准 MCP Server（`http://127.0.0.1:8095/mcp`）、7 标签页 UI Toolkit 控制台、权限白名单、审计日志与一键安装 AI Skills（Antigravity / Claude Code / Cursor / Codex）。
+- **三大同步模式开箱即用**：**HTTP 弱联网**（鉴权/幂等防重/重试）、**状态同步 2.0**（30Hz AOI 空间网格 + Smallest-Three 28B 量化 + 速度航位外推低延迟校正）、**帧同步 Lockstep**（纯整型 Q32.32 `Fix64` + 确定性碰撞 + 可插拔 `ILockstepPhysicsWorld` + **长对局快照截断重连** + **进度条拖动/倍速回放** + `StateHash` 诊断）。
+- **商业化生产级加固**：内置 **AES-256-CBC + HMAC-SHA256 认证防重放加密**、25B/24B 零 JSON 二进制编解码、**令牌桶限流 & 移动反作弊**、**分段锁 + CAS 自动重试 Write-Behind 落库**、**滚动文件日志 + Prometheus `/metrics` & `/healthz`/`/readyz` + 优雅停服**，以及一键 `--benchmark` 压测基线（详见 [ProductionHardeningGuide.md](Packages/com.starrdream.stellarnet/Docs/ProductionHardeningGuide.md)）。
+- **原生 AI MCP 工作台 + 现代 UI Toolkit 控制台**：Unity 菜单栏单入口 `StellarNetLite -> Control Center`，内置参考 UnitySkills 设计的 MCP 工作台（`http://127.0.0.1:8095/mcp`，18 Tools + 4 Resources + 3 Prompts、编辑器内一键试跑、3 档安全策略、实时审计统计与 Antigravity / Claude Code / Cursor / Codex 一键安装 Skills）。
 
 ---
 
@@ -87,21 +87,24 @@ https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.s
 
 ### 导入官方双精品示例（全零 TMP 依赖 · 圆角现代 HUD · 自由行动 Bot · 一键中英文切换）
 安装完成后，在 Package Manager 中选中 **StellarNet Lite** -> 展开 **Samples** 即可按需一键 Import。**无需导入 TextMeshPro 字体包即可直接运行**，所有界面采用 Unity 内置 `Text` + 程序圆角玻璃拟态 UI，支持右上角一键切换 **中文 / EN**，并可在 **`StellarNetLite -> Control Center`** 内一键启动纯 C# 控制台服务端或构建多开 Windows `.exe`：
-- `StateSyncDemo`（状态同步 3D 社交广场）：`Scenes/StateSyncDemo.unity` — 连接纯 C# 控制台服务端 (`:7785` + HTTP `:18080`) / Unity Host / 单机立即体验；玩家纯手动 WASD 控制 + `[1]` 摆手打招呼 + `[2]` 交谈互动（完整 `Idle / Walk / Wave / Talk` 人形动画），支持动态增删**自由行动并主动打招呼的 Bot**，并内置弱联网领奖（`/api/demo/mail/claim`）与多端共享排行榜抽屉。
-- `LockstepDemo`（帧同步 3D 定点数竞技场）：`Scenes/LockstepDemo.unity` — 连接纯 C# 控制台服务端 (`:7780`) / Unity Host / 单机闭环；大厅准备 -> 30 秒 `Fix64` 定点数 3D 抢金币碰撞（玩家纯手动控制 + 动态增删**确定性自由行动 Bot** + 晚加入追帧 + 实时 `StateHash` 校验）-> 结算 -> 零流量确定性录像回放 -> 再来一局。
+- `StateSyncDemo`（状态同步 3D 社交广场）：`Scenes/StateSyncDemo.unity` — 连接纯 C# 控制台服务端 (`:7785` + HTTP `:18080`) / Unity Host / 单机立即体验；30Hz 速度外推低延迟同步，玩家纯手动 WASD 控制 + `[1]` 摆手 + `[2]` 交谈（原生 `HumanF_Model` + `Idle / Walk / Wave / Talk` 动画），支持动态增删全端权威同步的环境漫步 Bot，并内置弱联网领奖（`/api/demo/mail/claim`）与多端共享排行榜抽屉。
+- `LockstepDemo`（帧同步 3D 定点数闯关竞技场）：`Scenes/LockstepDemo.unity` — 连接纯 C# 控制台服务端 (`:7780`) / Unity Host / 单机闭环；大厅准备 -> 无限时长闯关收集目标金币（第 1 关 5 枚、第 2 关 8 枚……玩家纯手动控制，Bot 仅作确定性环境漫步不抢道具）-> 结算 & 挑战下一关 -> **支持进度条任意拖动跳转、快进/倒退、暂停与 0.5x~4x 倍速的确定性录像回放**。
 
-> 📘 纯 C# 控制台服务端启动、**MySQL / MongoDB / InMemory 数据库连接代码示例**与**弱联网新增接口教程**详见：[Docs/ServerAndDatabaseGuide.md](Docs/ServerAndDatabaseGuide.md) 及 `ServerTemplate~/ServerHost/Samples/`。
+> 📘 进阶文档：[服务端与数据库接入指南](Docs/ServerAndDatabaseGuide.md) · [商业化上线加固与压测指南](Packages/com.starrdream.stellarnet/Docs/ProductionHardeningGuide.md) · `ServerTemplate~/ServerHost/Deploy/`（Dockerfile / docker-compose / systemd）。
 
 ---
 
 ## 3. 快速上手（30 秒体验 2.0）
 
-1. 打开菜单 **`StellarNetLite -> Control Center 控制台 (2.0)`**。
-2. 在 **Dashboard** 页点击 **强制重新生成协议与组件表**（自动生成到 `Assets/StellarNetLiteGenerated/` 并通过 `[RuntimeInitializeOnLoadMethod]` 反向注入只读 UPM 包）。
-3. 切到 **Multi-Play 多端联调** 页，点击 **启动同进程多端联调**，即可在当前 Editor 内同时运行 `1 Server + N Clients` 并实时拖动延迟/抖动/丢包滑条验证。
-4. 切到 **Server Export & Hotfix** 页，点击 **一键导出 .NET 8 无头服务端**，导出目录直接执行：
+1. 打开菜单 **`StellarNetLite -> Control Center`**。
+2. 在 **总览 Dashboard** 页点击 **重新生成协议 / 组件 / 预制体常量**（自动生成到 `Assets/StellarNetLiteGenerated/` 并通过 `[RuntimeInitializeOnLoadMethod]` 反向注入只读 UPM 包）。
+3. 切到 **多端联调 & 监控** 页，点击 **启动同进程多端联调**，即可在当前 Editor 内同时运行 `1 Server + N Clients` 并实时拖动延迟/抖动/丢包滑条验证。
+4. 切到 **纯 C# 服务端与热更** 页，勾选所需服务模块（`StateSync` / `Lockstep` / `HTTP+DB` / `Core`），点击 **按所选模块启动控制台** 或 **构建独立 .exe**，也可直接命令行运行或压测：
    ```bash
-   dotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --transport kcp --config-dir Config --admin-port 18090
+   # 按需仅启动帧同步 + 状态同步
+   dotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --services lockstep,statesync --transport kcp
+   # 一键运行内置生产压测基线
+   dotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --benchmark
    ```
 5. 线上推送业务热更 DLL（零断线热切）：
    - 在控制台直接选择编译后的 `StellarNet.ServerHotfix.dll` 点击 **零断线推送 Hotfix DLL**；
