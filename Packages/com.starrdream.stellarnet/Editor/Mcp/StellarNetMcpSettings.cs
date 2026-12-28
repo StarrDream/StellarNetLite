@@ -1,0 +1,209 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+namespace StellarNet.Lite.Editor.Mcp
+{
+    /// <summary>
+    /// StellarNet MCP 持久化配置与细粒度权限白名单（仿 UnitySkills 设置体验）。
+    /// </summary>
+    public static class StellarNetMcpSettings
+    {
+        private const string Prefix = "StellarNet.Mcp.";
+
+        public static bool AutoStart
+        {
+            get => EditorPrefs.GetBool(Prefix + "AutoStart", true);
+            set => EditorPrefs.SetBool(Prefix + "AutoStart", value);
+        }
+
+        public static int Port
+        {
+            get => Mathf.Clamp(EditorPrefs.GetInt(Prefix + "Port", 8095), 1024, 65535);
+            set => EditorPrefs.SetInt(Prefix + "Port", Mathf.Clamp(value, 1024, 65535));
+        }
+
+        public static bool ReadOnlyMode
+        {
+            get => EditorPrefs.GetBool(Prefix + "ReadOnlyMode", false);
+            set => EditorPrefs.SetBool(Prefix + "ReadOnlyMode", value);
+        }
+
+        public static bool AllowCodeGen
+        {
+            get => EditorPrefs.GetBool(Prefix + "AllowCodeGen", true);
+            set => EditorPrefs.SetBool(Prefix + "AllowCodeGen", value);
+        }
+
+        public static bool AllowScaffold
+        {
+            get => EditorPrefs.GetBool(Prefix + "AllowScaffold", true);
+            set => EditorPrefs.SetBool(Prefix + "AllowScaffold", value);
+        }
+
+        public static bool AllowConfigWrite
+        {
+            get => EditorPrefs.GetBool(Prefix + "AllowConfigWrite", true);
+            set => EditorPrefs.SetBool(Prefix + "AllowConfigWrite", value);
+        }
+
+        public static bool AllowMultiPlay
+        {
+            get => EditorPrefs.GetBool(Prefix + "AllowMultiPlay", true);
+            set => EditorPrefs.SetBool(Prefix + "AllowMultiPlay", value);
+        }
+
+        public static bool AllowServerExport
+        {
+            get => EditorPrefs.GetBool(Prefix + "AllowServerExport", true);
+            set => EditorPrefs.SetBool(Prefix + "AllowServerExport", value);
+        }
+
+        public static bool AuditLoggingEnabled
+        {
+            get => EditorPrefs.GetBool(Prefix + "AuditLoggingEnabled", true);
+            set => EditorPrefs.SetBool(Prefix + "AuditLoggingEnabled", value);
+        }
+
+        public static string EndpointUrl => $"http://127.0.0.1:{Port}/mcp";
+        public static string HealthUrl => $"http://127.0.0.1:{Port}/health";
+
+        /// <summary>
+        /// 生成标准 MCP 客户端配置 JSON 片段（兼容 Antigravity / Claude Code / Cursor / Codex）。
+        /// </summary>
+        public static string BuildMcpJsonSnippet()
+        {
+            return "{\n" +
+                   "  \"mcpServers\": {\n" +
+                   "    \"stellarnet\": {\n" +
+                   $"      \"url\": \"{EndpointUrl}\",\n" +
+                   "      \"transport\": \"streamable-http\"\n" +
+                   "    }\n" +
+                   "  }\n" +
+                   "}";
+        }
+
+        /// <summary>
+        /// 一键将包内 Skills~/SKILL.md 安装到当前 Unity 工程指定 AI 客户端技能目录。
+        /// </summary>
+        public static (bool Success, string Message) InstallSkillToProject(string targetClient)
+        {
+            string pkgRoot = ServerExport.ServerExporter.ResolvePackageRootPath();
+            string srcSkill = Path.Combine(pkgRoot, "Skills~", "SKILL.md");
+            if (!File.Exists(srcSkill))
+            {
+                return (false, $"未找到技能模板文件: {srcSkill}");
+            }
+
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string relativeDest;
+            switch ((targetClient ?? string.Empty).ToLowerInvariant())
+            {
+                case "antigravity":
+                    relativeDest = Path.Combine(".agent", "skills", "stellarnet-v2", "SKILL.md");
+                    break;
+                case "claude":
+                    relativeDest = Path.Combine(".claude", "skills", "stellarnet-v2", "SKILL.md");
+                    break;
+                case "cursor":
+                    relativeDest = Path.Combine(".cursor", "rules", "stellarnet-v2.mdc");
+                    break;
+                default:
+                    relativeDest = Path.Combine(".codex", "skills", "stellarnet-v2", "SKILL.md");
+                    break;
+            }
+
+            try
+            {
+                string destPath = Path.Combine(projectRoot, relativeDest);
+                string destDir = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
+                {
+                    Directory.CreateDirectory(destDir);
+                }
+
+                File.Copy(srcSkill, destPath, true);
+                return (true, $"已安装 StellarNet 2.0 Skill 至: {destPath}");
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 单条 MCP 调用审计记录。
+    /// </summary>
+    public sealed class McpAuditEntry
+    {
+        public string TimestampUtc;
+        public string ToolName;
+        public bool Allowed;
+        public bool Success;
+        public long DurationMs;
+        public string Summary;
+    }
+
+    /// <summary>
+    /// 线程安全的 MCP 审计日志环形缓冲区。
+    /// </summary>
+    public static class StellarNetMcpAuditLog
+    {
+        private const int MaxEntries = 200;
+        private static readonly object LockObj = new object();
+        private static readonly List<McpAuditEntry> Entries = new List<McpAuditEntry>(MaxEntries);
+
+        public static void Record(string toolName, bool allowed, bool success, long durationMs, string summary)
+        {
+            if (!StellarNetMcpSettings.AuditLoggingEnabled) return;
+
+            lock (LockObj)
+            {
+                Entries.Add(new McpAuditEntry
+                {
+                    TimestampUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
+                    ToolName = toolName ?? string.Empty,
+                    Allowed = allowed,
+                    Success = success,
+                    DurationMs = durationMs,
+                    Summary = summary ?? string.Empty
+                });
+
+                if (Entries.Count > MaxEntries)
+                {
+                    Entries.RemoveAt(0);
+                }
+            }
+        }
+
+        public static List<McpAuditEntry> GetSnapshot(int limit = 50)
+        {
+            lock (LockObj)
+            {
+                int count = Math.Min(Math.Max(1, limit), Entries.Count);
+                int start = Entries.Count - count;
+                var list = new List<McpAuditEntry>(count);
+                for (int i = Entries.Count - 1; i >= start; i--)
+                {
+                    list.Add(Entries[i]);
+                }
+
+                return list;
+            }
+        }
+
+        public static void Clear()
+        {
+            lock (LockObj)
+            {
+                Entries.Clear();
+            }
+        }
+    }
+}
+#endif
