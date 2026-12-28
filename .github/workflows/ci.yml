@@ -1,0 +1,36 @@
+name: StellarNet 2.0 CI
+
+on:
+  push:
+    branches: [ main, v2 ]
+  pull_request:
+    branches: [ main, v2 ]
+
+jobs:
+  dotnet-server-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Validate UPM package.json
+        run: |
+          python3 -c "import json; d=json.load(open('Packages/com.starrdream.stellarnet/package.json')); assert d['name']=='com.starrdream.stellarnet'; print('UPM package.json OK:', d['version'])"
+
+      - name: Build .NET 8 Headless ServerHost & Sample Hotfix
+        run: |
+          dotnet build Packages/com.starrdream.stellarnet/ServerTemplate~/ServerHost/StellarNet.ServerHost.csproj -c Release
+          dotnet build Packages/com.starrdream.stellarnet/ServerTemplate~/ServerHotfix/StellarNet.ServerHotfix.csproj -c Release
+
+      - name: Build Hotfix Test Fixtures (V1 & V2)
+        run: |
+          dotnet build Tests/HotfixFixtures/HotfixV1/HotfixV1.csproj -c Debug
+          dotnet build Tests/HotfixFixtures/HotfixV2/HotfixV2.csproj -c Debug
+
+      - name: Run .NET 8 xUnit Integration & Determinism Tests
+        run: dotnet test Tests/StellarNet.Core.Tests/StellarNet.Core.Tests.csproj --verbosity normal

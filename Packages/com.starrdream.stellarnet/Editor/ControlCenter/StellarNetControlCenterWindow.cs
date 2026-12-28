@@ -202,7 +202,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             int sModCount = TypeCache.GetTypesWithAttribute<ServerModuleAttribute>().Count;
             int cModCount = TypeCache.GetTypesWithAttribute<ClientModuleAttribute>().Count;
 
-            card.Add(new Label($"UPM 包名: com.starrdream.stellarnet  |  版本: 2.0.0-alpha.1"));
+            card.Add(new Label($"UPM 包名: com.starrdream.stellarnet  |  版本: 2.0.0"));
             card.Add(new Label($"支持同步模式: HTTP 弱联网 / StateSync 2.0 (AOI+量化+校正) / Lockstep (Q32.32 定点数+确定性碰撞)"));
             card.Add(new Label($"扫描统计: [NetMsg]={protoCount}  |  [HttpRoute]={httpCount}  |  [RoomComponent]={compCount}  |  Modules={sModCount}S/{cModCount}C"));
 

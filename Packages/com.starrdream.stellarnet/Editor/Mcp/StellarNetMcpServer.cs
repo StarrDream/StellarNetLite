@@ -210,7 +210,7 @@ namespace StellarNet.Lite.Editor.Mcp
                     {
                         status = "ok",
                         service = "StellarNetMCP",
-                        version = "2.0.0-alpha.1",
+                        version = "2.0.0",
                         unityVersion = Application.unityVersion,
                         projectName = Application.productName,
                         port = _activePort,
@@ -272,7 +272,7 @@ namespace StellarNet.Lite.Editor.Mcp
                     result = new
                     {
                         protocolVersion = "2024-11-05",
-                        serverInfo = new { name = "stellarnet-mcp", version = "2.0.0-alpha.1" },
+                        serverInfo = new { name = "stellarnet-mcp", version = "2.0.0" },
                         capabilities = new
                         {
                             tools = new { listChanged = false },
@@ -483,7 +483,7 @@ namespace StellarNet.Lite.Editor.Mcp
                 success = true,
                 unityVersion = Application.unityVersion,
                 packageId = "com.starrdream.stellarnet",
-                packageVersion = "2.0.0-alpha.1",
+                packageVersion = "2.0.0",
                 packageRoot = pkgRoot,
                 generatedDirectoryExists = generatedExists,
                 syncModesSupported = new[] { "HttpWeakNet", "StateSync2.0", "Lockstep" },

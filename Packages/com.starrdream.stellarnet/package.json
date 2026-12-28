@@ -1,8 +1,8 @@
 {
   "name": "com.starrdream.stellarnet",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0",
   "displayName": "StellarNet Lite",
-  "description": "Engineering-grade C# multiplayer networking framework for Unity (2022.3 LTS - Unity 6+) with unified client/server development, standalone .NET 8 headless server with ALC hotfix, HTTP/StateSync/Lockstep modes, database adapters, and AI MCP tooling.",
+  "description": "Engineering-grade C# multiplayer networking framework for Unity (2022.3 LTS - Unity 6+) with unified client/server development, standalone .NET 8 headless server with ALC hotfix, HTTP/StateSync/Lockstep modes, MySQL/MongoDB adapters, and AI MCP tooling.",
   "unity": "2022.3",
   "documentationUrl": "https://github.com/StarrDream/StellarNetLite/tree/v2/Docs",
   "changelogUrl": "https://github.com/StarrDream/StellarNetLite/blob/v2/CHANGELOG.md",
@@ -12,9 +12,19 @@
   },
   "samples": [
     {
-      "displayName": "SocialDemo",
+      "displayName": "SocialDemo (StateSync & Replay)",
       "description": "Complete room flow, entity/animation state sync, and replay sample.",
       "path": "Samples~/SocialDemo"
+    },
+    {
+      "displayName": "HttpWeakNetDemo (HTTP & DB)",
+      "description": "Typed HTTP weak-network login/shop sample with token auth, idempotency, and optimistic-lock persistence.",
+      "path": "Samples~/HttpWeakNetDemo"
+    },
+    {
+      "displayName": "LockstepDemo (Fixed64 & Collision)",
+      "description": "Deterministic Q32.32 fixed-point lockstep arena sample with real-time dual-client StateHash verification.",
+      "path": "Samples~/LockstepDemo"
     }
   ],
   "keywords": [
@@ -26,7 +36,8 @@
     "statesync",
     "http",
     "hotfix",
-    "mcp"
+    "mcp",
+    "dotnet8"
   ],
   "author": {
     "name": "StarrDream",
