@@ -194,7 +194,7 @@ namespace StellarNet.Lite.Editor.Mcp
                 string modeTag = isAutoPool
                     ? $"自动端口池 {StellarNetMcpSettings.DefaultPortRangeStart}-{StellarNetMcpSettings.DefaultPortRangeEnd}"
                     : "手动指定端口";
-                NetLogger.LogInfo("StellarNetMCP", $"MCP Server v2.0.3 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp ({modeTag})");
+                NetLogger.LogInfo("StellarNetMCP", $"MCP Server v2.0.4 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp ({modeTag})");
                 return true;
             }
             catch (Exception ex)
@@ -282,7 +282,7 @@ namespace StellarNet.Lite.Editor.Mcp
                     {
                         status = "ok",
                         service = "StellarNetMCP",
-                        version = "2.0.3",
+                        version = "2.0.4",
                         portMode = _cachedUseCustomPort ? "manual" : "auto(9900-9909)",
                         toolCount = BuildToolDefinitions().Length,
                         capabilities = new[] { "tools", "resources", "prompts" },
@@ -357,7 +357,7 @@ namespace StellarNet.Lite.Editor.Mcp
                                 resources = new { subscribe = false, listChanged = false },
                                 prompts = new { listChanged = false }
                             },
-                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.0.3" }
+                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.0.4" }
                         }
                     };
 

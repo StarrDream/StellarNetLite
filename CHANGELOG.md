@@ -2,6 +2,20 @@
 
 All notable changes to **StellarNet Lite** are documented in this file.
 
+## [2.0.4] - 2026-12-28
+
+### Refactored & Fixed
+- **Plugin-Based Modular Server Architecture & Strict Physical Pruning**:
+  - Added unified `ServerProfileConfig` (`server_profile.json`) as the Single Source of Truth for plugin selection, transport, ports, security, and ops settings; removed duplicate configuration toggles from the Server Build page.
+  - Replaced preset shortcut buttons with pure plugin checkboxes (`Lockstep`, `StateSync`, `HttpWeakNet`, `Persistence`, `Room & Lobby`, `ObjectSync`, `Replay`, `Core ALC Hotfix`) plus automatic project C# code scanning (`AutoDetectUsedPluginsFromProject`).
+  - Unchecked plugins are completely hidden from Config UI, Scaffold UI, Server Export source tree, `.csproj` NuGet references (including zero DB NuGet dependencies when `Persistence` is unchecked), and `.NET 8` startup banners/commands.
+- **Hotfix Publisher & Console `hotfix` Command**:
+  - Upgraded `ServerExporter.BuildHotfixDll` to generate timestamped versioned DLL snapshots alongside `StellarNet.ServerHotfix.dll`, auto-sync into `Publish/*/Hotfix/`, and provide one-click copyable console commands.
+  - Upgraded `.NET 8` `ServerHost` console with `hotfix` (auto-loads newest DLL in `Hotfix/`), `hotfix list`, and `hotfix <dllPath>`.
+- **Modern Monochrome Control Center & UI Toolkit Fixes**:
+  - Redesigned `StellarNetControlCenterWindow` and `StellarNetMcpPageView` into a restrained Unity-native monochrome dark aesthetic with 5 focused pages.
+  - Fixed ScrollView mouse-wheel scrolling (`minHeight = 0`, `overflow = Hidden`, `contentContainer` padding, `mouseWheelScrollSize = 48`) and eliminated blurry CJK text via crisp integer font sizes (`>= 12px`) and high-contrast typography.
+
 ## [2.0.3] - 2026-12-28
 
 ### Fixed & Improved
