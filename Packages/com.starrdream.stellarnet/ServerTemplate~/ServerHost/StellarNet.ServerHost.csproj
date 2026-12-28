@@ -25,6 +25,12 @@
     <Compile Include="..\..\Runtime\Shared\**\*.cs" LinkBase="StellarNet\Shared" />
     <Compile Include="..\..\Runtime\Server\**\*.cs" LinkBase="StellarNet\Server" />
     <Compile Include="..\..\Runtime\Transports\**\*.cs" LinkBase="StellarNet\Transports" />
+    <Compile Include="..\..\Extensions\HttpWeakNet\Shared\**\*.cs" LinkBase="StellarNet\Extensions\HttpWeakNet\Shared" />
+    <Compile Include="..\..\Extensions\HttpWeakNet\Server\**\*.cs" LinkBase="StellarNet\Extensions\HttpWeakNet\Server" />
+    <Compile Include="..\..\Extensions\StateSync\Shared\**\*.cs" LinkBase="StellarNet\Extensions\StateSync\Shared" />
+    <Compile Include="..\..\Extensions\StateSync\Server\**\*.cs" LinkBase="StellarNet\Extensions\StateSync\Server" />
+    <Compile Include="..\..\Extensions\Lockstep\Shared\**\*.cs" LinkBase="StellarNet\Extensions\Lockstep\Shared" />
+    <Compile Include="..\..\Extensions\Lockstep\Server\**\*.cs" LinkBase="StellarNet\Extensions\Lockstep\Server" />
     <Compile Include="..\PersistenceProviders\**\*.cs" LinkBase="PersistenceProviders" />
   </ItemGroup>
 </Project>

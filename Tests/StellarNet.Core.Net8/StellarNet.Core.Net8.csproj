@@ -24,5 +24,8 @@
     <Compile Include="..\..\Packages\com.starrdream.stellarnet\Runtime\Server\**\*.cs" LinkBase="Server" />
     <Compile Include="..\..\Packages\com.starrdream.stellarnet\Runtime\Client\**\*.cs" LinkBase="Client" />
     <Compile Include="..\..\Packages\com.starrdream.stellarnet\Runtime\Transports\**\*.cs" LinkBase="Transports" />
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\HttpWeakNet\**\*.cs" LinkBase="Extensions\HttpWeakNet" />
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\StateSync\**\*.cs" LinkBase="Extensions\StateSync" />
+    <Compile Include="..\..\Packages\com.starrdream.stellarnet\Extensions\Lockstep\**\*.cs" LinkBase="Extensions\Lockstep" />
   </ItemGroup>
 </Project>
