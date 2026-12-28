@@ -37,11 +37,9 @@ Add in **Window -> Package Manager -> `+` -> Add package from git URL**:
 https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.stellarnet#v2
 ```
 
-Then open **`StellarNetLite -> Control Center 控制台 (2.0)`** or **`StellarNetLite -> Launch Pure C# Console Server (.NET 8)`** inside Unity, or import any of the **4 Zero-TMP Closed-Loop Multi-Client Samples** (with one-click **CN / EN** toggle & one-click Windows `.exe` builder):
-- `SocialDemo` (`Client/Scenes/SocialDemoBoot.unity`): Full StateSync loop (`Host/Client/Server` -> Login -> Lobby -> 3D Social Room -> Settlement -> Replay).
-- `LockstepDemo` (`Scenes/LockstepDemo.unity`): Full Fix64 Lockstep loop (Connect Pure C# Console Server `:7780` / Host / Solo -> Room Ready -> 20s Coin Rush + Catch-Up + `StateHash` -> Settlement -> Deterministic Replay).
-- `HybridSyncDemo` (`Scenes/HybridSyncDemo.unity`): Full 3-in-1 Hybrid Sync loop (HTTP Login `:18080` -> StateSync 2.0 AOI/28B World Plaza `:7785` -> Portal into Fix64 Lockstep Dungeon -> HTTP Settlement to DB -> Return to Plaza).
-- `HttpWeakNetDemo` (`Scenes/HttpWeakNetDemo.unity`): Full HTTP Weak-Net loop (Connect Pure C# Console Server `:18080`, custom API tutorial `/api/demo/mail/claim`, 401 guard, idempotency, CAS lock, `DirtyEntityFlusher`, 3D skin swap & shared leaderboard).
+Then open **`StellarNetLite -> Control Center`** inside Unity (the single unified UI Toolkit hub with 18 MCP tools, Skills installer, Pure C# server launcher & sample builder), or import either of the **2 Polished Zero-TMP Multi-Client Samples** (modern rounded glass HUD, CN/EN toggle, free-roaming Bots, manual player control, accurate `Idle / Walk / Wave / Talk` humanoid animations):
+- `StateSyncDemo` (`Scenes/StateSyncDemo.unity`): 3D StateSync 2.0 Social Plaza (`SpatialGridAoi` + 28B Quantizer + Free-Roaming Greeting Bots + HTTP Weak-Net & Shared Leaderboard).
+- `LockstepDemo` (`Scenes/LockstepDemo.unity`): 3D Fix64 Lockstep Arena (Pure C# Console Server `:7780` / Host / Solo + Deterministic Free-Roaming Bots + Catch-Up + `StateHash` + Deterministic Replay).
 
 See [Docs/ServerAndDatabaseGuide.md](Docs/ServerAndDatabaseGuide.md) and `ServerTemplate~/ServerHost/Samples/` for full Pure C# Console Server, MySQL/MongoDB/InMemory DB connection samples, and custom HTTP endpoint walkthroughs.
 

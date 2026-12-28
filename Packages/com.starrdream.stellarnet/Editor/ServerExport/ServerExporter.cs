@@ -28,8 +28,6 @@ namespace StellarNet.Lite.Editor.ServerExport
     public static class ServerExporter
     {
         private const string PackageName = "com.starrdream.stellarnet";
-
-        [MenuItem("StellarNetLite/导出 .NET 8 无头服务端", false, 7)]
         public static void ExportWithFolderPicker()
         {
             string defaultDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Build", "StellarNetServer"));

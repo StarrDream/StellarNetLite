@@ -117,8 +117,6 @@ namespace StellarNet.Lite.Editor.MultiPlay
         private int _jitterMs = 5;
         private float _lossRate = 0f;
         private Vector2 _scroll;
-
-        [MenuItem("StellarNetLite/Multi-Play 多端联调", false, 6)]
         public static void Open()
         {
             var win = GetWindow<EditorMultiPlayWindow>("StellarNet Multi-Play");

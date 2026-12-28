@@ -16,17 +16,22 @@ using StellarNet.Lite.Editor.MultiPlay;
 using StellarNet.Lite.Editor.ServerExport;
 using StellarNet.Lite.HttpWeakNet.Shared;
 using StellarNet.Lite.Runtime;
+using StellarNet.Lite.Server.Persistence;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace StellarNet.Lite.Editor.Mcp
 {
     /// <summary>
-    /// StellarNet 2.0 内置现代化 MCP Server（仅绑定 127.0.0.1）。
-    /// 支持标准 MCP Streamable HTTP JSON-RPC 2.0 (POST /mcp) 与简洁 REST 调试端点 (GET /health, GET /tools, POST /tool/{name})。
-    /// 所有 Unity Editor API 调用通过主线程队列安全调度，支持域重载自动平滑重启。
+    /// StellarNet 2.0 全栈 AI 自治 MCP Server（仅监听 127.0.0.1）。
+    /// 完整实现标准 MCP Streamable HTTP JSON-RPC 2.0：
+    /// - tools/list &amp; tools/call (18 个生产级工具，覆盖架构诊断、协议/模块/房间/HTTP/DB 脚手架、代码生成、配置读写、场景装配、Multi-Play、控制台服运维与构建)
+    /// - resources/list &amp; resources/read (暴露架构文档、网络配置、数据库配置与协议全表)
+    /// - prompts/list &amp; prompts/get (内置多人玩法/帧同步/弱联网专家级 Prompt 模板)
+    /// - 同时保留便捷 REST 调试端点 (GET /health, GET /tools, POST /tool/{name})
     /// </summary>
     [InitializeOnLoad]
     public static class StellarNetMcpServer
@@ -42,13 +47,7 @@ namespace StellarNet.Lite.Editor.Mcp
 
         public static bool IsRunning
         {
-            get
-            {
-                lock (LifecycleLock)
-                {
-                    return _listener != null && _listener.IsListening;
-                }
-            }
+            get { lock (LifecycleLock) return _listener != null && _listener.IsListening; }
         }
 
         public static int ActivePort => _activePort;
@@ -60,11 +59,7 @@ namespace StellarNet.Lite.Editor.Mcp
             EditorApplication.update += PumpMainThreadQueue;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.quitting += OnEditorQuitting;
-
-            if (StellarNetMcpSettings.AutoStart)
-            {
-                Start();
-            }
+            if (StellarNetMcpSettings.AutoStart) Start();
         }
 
         private static void OnEditorQuitting()
@@ -77,18 +72,13 @@ namespace StellarNet.Lite.Editor.Mcp
         {
             lock (LifecycleLock)
             {
-                if (_listener != null && _listener.IsListening)
-                {
-                    return true;
-                }
-
+                if (_listener != null && _listener.IsListening) return true;
                 int port = StellarNetMcpSettings.Port;
                 try
                 {
                     var listener = new HttpListener();
                     listener.Prefixes.Add($"http://127.0.0.1:{port}/");
                     listener.Start();
-
                     _listener = listener;
                     _activePort = port;
                     _startedUtc = DateTime.UtcNow;
@@ -97,7 +87,7 @@ namespace StellarNet.Lite.Editor.Mcp
 
                     CancellationToken token = _cts.Token;
                     Task.Run(() => ListenLoopAsync(listener, token), token);
-                    NetLogger.LogInfo("StellarNetMCP", $"MCP Server 已启动: http://127.0.0.1:{port}/mcp (Health: /health)");
+                    NetLogger.LogInfo("StellarNetMCP", $"MCP Server 2.0 (18 Tools + Resources + Prompts) 已启动: http://127.0.0.1:{port}/mcp");
                     return true;
                 }
                 catch (Exception ex)
@@ -113,31 +103,16 @@ namespace StellarNet.Lite.Editor.Mcp
         {
             lock (LifecycleLock)
             {
-                if (_cts != null)
-                {
-                    _cts.Cancel();
-                    _cts.Dispose();
-                    _cts = null;
-                }
-
+                if (_cts != null) { _cts.Cancel(); _cts.Dispose(); _cts = null; }
                 if (_listener != null)
                 {
-                    try
-                    {
-                        if (_listener.IsListening) _listener.Stop();
-                        _listener.Close();
-                    }
-                    catch { }
+                    try { if (_listener.IsListening) _listener.Stop(); _listener.Close(); } catch { }
                     _listener = null;
                 }
             }
         }
 
-        public static bool Restart()
-        {
-            Stop();
-            return Start();
-        }
+        public static bool Restart() { Stop(); return Start(); }
 
         private static void PumpMainThreadQueue()
         {
@@ -145,14 +120,8 @@ namespace StellarNet.Lite.Editor.Mcp
             while (processed < 32 && MainThreadQueue.TryDequeue(out Action action))
             {
                 processed++;
-                try
-                {
-                    action?.Invoke();
-                }
-                catch (Exception ex)
-                {
-                    NetLogger.LogError("StellarNetMCP", $"主线程任务异常: {ex.Message}");
-                }
+                try { action?.Invoke(); }
+                catch (Exception ex) { NetLogger.LogError("StellarNetMCP", $"主线程调度异常: {ex.Message}"); }
             }
         }
 
@@ -161,20 +130,9 @@ namespace StellarNet.Lite.Editor.Mcp
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             MainThreadQueue.Enqueue(() =>
             {
-                if (ct.IsCancellationRequested)
-                {
-                    tcs.TrySetCanceled();
-                    return;
-                }
-
-                try
-                {
-                    tcs.TrySetResult(func());
-                }
-                catch (Exception ex)
-                {
-                    tcs.TrySetException(ex);
-                }
+                if (ct.IsCancellationRequested) { tcs.TrySetCanceled(ct); return; }
+                try { tcs.TrySetResult(func()); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
             });
             return tcs.Task;
         }
@@ -184,15 +142,8 @@ namespace StellarNet.Lite.Editor.Mcp
             while (!ct.IsCancellationRequested && listener.IsListening)
             {
                 HttpListenerContext ctx;
-                try
-                {
-                    ctx = await listener.GetContextAsync().ConfigureAwait(false);
-                }
-                catch
-                {
-                    break;
-                }
-
+                try { ctx = await listener.GetContextAsync().ConfigureAwait(false); }
+                catch { break; }
                 _ = Task.Run(() => HandleRequestAsync(ctx, ct), ct);
             }
         }
@@ -200,56 +151,56 @@ namespace StellarNet.Lite.Editor.Mcp
         private static async Task HandleRequestAsync(HttpListenerContext ctx, CancellationToken ct)
         {
             string path = (ctx.Request.Url?.AbsolutePath ?? "/").TrimEnd('/').ToLowerInvariant();
-            string method = ctx.Request.HttpMethod.ToUpperInvariant();
+            if (string.IsNullOrEmpty(path)) path = "/";
 
             try
             {
-                if (method == "GET" && (path == "/health" || path == ""))
+                if (path == "/health")
                 {
                     var health = await RunOnMainThreadAsync(() => new
                     {
                         status = "ok",
                         service = "StellarNetMCP",
-                        version = "2.0.0",
+                        version = "2.1.0",
+                        toolCount = BuildToolDefinitions().Length,
+                        capabilities = new[] { "tools", "resources", "prompts" },
                         unityVersion = Application.unityVersion,
                         projectName = Application.productName,
                         port = _activePort,
-                        uptimeSeconds = (int)(DateTime.UtcNow - _startedUtc).TotalSeconds,
+                        uptimeSeconds = (long)(DateTime.UtcNow - _startedUtc).TotalSeconds,
                         readOnlyMode = StellarNetMcpSettings.ReadOnlyMode,
                         multiPlayRunning = SharedMultiPlaySession.IsRunning,
                         mcpEndpoint = $"http://127.0.0.1:{_activePort}/mcp"
                     }, ct).ConfigureAwait(false);
-
                     await WriteJsonAsync(ctx.Response, 200, health).ConfigureAwait(false);
                     return;
                 }
 
-                if (method == "GET" && path == "/tools")
+                if (path == "/tools" && ctx.Request.HttpMethod == "GET")
                 {
                     await WriteJsonAsync(ctx.Response, 200, new { tools = BuildToolDefinitions() }).ConfigureAwait(false);
                     return;
                 }
 
-                if (method == "POST" && path.StartsWith("/tool/", StringComparison.Ordinal))
+                if (path.StartsWith("/tool/", StringComparison.Ordinal) && ctx.Request.HttpMethod == "POST")
                 {
-                    string toolName = path.Substring("/tool/".Length).Trim();
+                    string toolName = path.Substring("/tool/".Length);
                     string body = await ReadBodyAsync(ctx.Request).ConfigureAwait(false);
                     JObject args = string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
-                    object result = await ExecuteToolWithAuditAsync(toolName, args, ct).ConfigureAwait(false);
+                    object result = await ExecuteToolAsync(toolName, args, ct).ConfigureAwait(false);
                     await WriteJsonAsync(ctx.Response, 200, result).ConfigureAwait(false);
                     return;
                 }
 
-                if (method == "POST" && path == "/mcp")
+                if (path == "/mcp" && ctx.Request.HttpMethod == "POST")
                 {
                     string body = await ReadBodyAsync(ctx.Request).ConfigureAwait(false);
-                    JObject rpc = string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
-                    object rpcResp = await HandleJsonRpcAsync(rpc, ct).ConfigureAwait(false);
+                    object rpcResp = await HandleJsonRpcAsync(body, ct).ConfigureAwait(false);
                     await WriteJsonAsync(ctx.Response, 200, rpcResp).ConfigureAwait(false);
                     return;
                 }
 
-                await WriteJsonAsync(ctx.Response, 404, new { error = $"Unknown route: {method} {path}" }).ConfigureAwait(false);
+                await WriteJsonAsync(ctx.Response, 404, new { error = "Not Found", endpoints = new[] { "/health", "/tools", "/mcp", "/tool/{name}" } }).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -257,419 +208,719 @@ namespace StellarNet.Lite.Editor.Mcp
             }
         }
 
-        private static async Task<object> HandleJsonRpcAsync(JObject rpc, CancellationToken ct)
+        private static async Task<object> HandleJsonRpcAsync(string body, CancellationToken ct)
         {
-            JToken idToken = rpc["id"];
-            string rpcMethod = rpc.Value<string>("method") ?? string.Empty;
-            JObject rpcParams = rpc["params"] as JObject ?? new JObject();
+            JObject req = string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
+            JToken id = req["id"];
+            string method = req["method"]?.Value<string>() ?? string.Empty;
+            JObject paramObj = req["params"] as JObject ?? new JObject();
 
-            if (rpcMethod == "initialize")
+            switch (method)
             {
-                return new
-                {
-                    jsonrpc = "2.0",
-                    id = idToken,
-                    result = new
+                case "initialize":
+                    return new
                     {
-                        protocolVersion = "2024-11-05",
-                        serverInfo = new { name = "stellarnet-mcp", version = "2.0.0" },
-                        capabilities = new
+                        jsonrpc = "2.0",
+                        id,
+                        result = new
                         {
-                            tools = new { listChanged = false },
-                            resources = new { subscribe = false, listChanged = false }
-                        }
-                    }
-                };
-            }
-
-            if (rpcMethod == "notifications/initialized" || rpcMethod == "ping")
-            {
-                return new { jsonrpc = "2.0", id = idToken, result = new { } };
-            }
-
-            if (rpcMethod == "tools/list")
-            {
-                return new
-                {
-                    jsonrpc = "2.0",
-                    id = idToken,
-                    result = new { tools = BuildToolDefinitions() }
-                };
-            }
-
-            if (rpcMethod == "tools/call")
-            {
-                string toolName = rpcParams.Value<string>("name") ?? string.Empty;
-                JObject args = rpcParams["arguments"] as JObject ?? new JObject();
-                object toolResult = await ExecuteToolWithAuditAsync(toolName, args, ct).ConfigureAwait(false);
-                string text = JsonConvert.SerializeObject(toolResult, Formatting.Indented);
-
-                return new
-                {
-                    jsonrpc = "2.0",
-                    id = idToken,
-                    result = new
-                    {
-                        content = new[] { new { type = "text", text } },
-                        isError = false
-                    }
-                };
-            }
-
-            if (rpcMethod == "resources/list")
-            {
-                return new
-                {
-                    jsonrpc = "2.0",
-                    id = idToken,
-                    result = new
-                    {
-                        resources = new[]
-                        {
-                            new { uri = "stellarnet://project/overview", name = "StellarNet Project Overview", mimeType = "application/json" },
-                            new { uri = "stellarnet://protocols", name = "Registered NetMsg & HttpRoute Protocols", mimeType = "application/json" },
-                            new { uri = "stellarnet://config", name = "Current NetConfig", mimeType = "application/json" },
-                            new { uri = "stellarnet://audit-log", name = "MCP Audit Log", mimeType = "application/json" }
-                        }
-                    }
-                };
-            }
-
-            if (rpcMethod == "resources/read")
-            {
-                string uri = rpcParams.Value<string>("uri") ?? string.Empty;
-                object data = uri switch
-                {
-                    "stellarnet://project/overview" => await ExecuteToolWithAuditAsync("stellarnet_inspect_project", new JObject(), ct).ConfigureAwait(false),
-                    "stellarnet://protocols" => await ExecuteToolWithAuditAsync("stellarnet_list_protocols", new JObject(), ct).ConfigureAwait(false),
-                    "stellarnet://config" => await ExecuteToolWithAuditAsync("stellarnet_get_config", new JObject(), ct).ConfigureAwait(false),
-                    "stellarnet://audit-log" => await ExecuteToolWithAuditAsync("stellarnet_get_audit_log", new JObject(), ct).ConfigureAwait(false),
-                    _ => new { error = $"Unknown resource uri: {uri}" }
-                };
-
-                return new
-                {
-                    jsonrpc = "2.0",
-                    id = idToken,
-                    result = new
-                    {
-                        contents = new[]
-                        {
-                            new
+                            protocolVersion = "2024-11-05",
+                            capabilities = new
                             {
-                                uri,
-                                mimeType = "application/json",
-                                text = JsonConvert.SerializeObject(data, Formatting.Indented)
-                            }
+                                tools = new { listChanged = false },
+                                resources = new { subscribe = false, listChanged = false },
+                                prompts = new { listChanged = false }
+                            },
+                            serverInfo = new { name = "StellarNetLiteMCP", version = "2.1.0" }
                         }
+                    };
+
+                case "notifications/initialized":
+                    return new { jsonrpc = "2.0", id, result = new { } };
+
+                case "tools/list":
+                    return new { jsonrpc = "2.0", id, result = new { tools = BuildToolDefinitions() } };
+
+                case "tools/call":
+                {
+                    string toolName = paramObj["name"]?.Value<string>() ?? string.Empty;
+                    JObject args = paramObj["arguments"] as JObject ?? new JObject();
+                    object toolRes = await ExecuteToolAsync(toolName, args, ct).ConfigureAwait(false);
+                    return new
+                    {
+                        jsonrpc = "2.0",
+                        id,
+                        result = new
+                        {
+                            content = new[] { new { type = "text", text = JsonConvert.SerializeObject(toolRes, Formatting.Indented) } },
+                            isError = false
+                        }
+                    };
+                }
+
+                case "resources/list":
+                    return new { jsonrpc = "2.0", id, result = new { resources = BuildResourceDefinitions() } };
+
+                case "resources/read":
+                {
+                    string uri = paramObj["uri"]?.Value<string>() ?? string.Empty;
+                    object content = await ReadResourceAsync(uri, ct).ConfigureAwait(false);
+                    return new { jsonrpc = "2.0", id, result = new { contents = new[] { content } } };
+                }
+
+                case "prompts/list":
+                    return new { jsonrpc = "2.0", id, result = new { prompts = BuildPromptDefinitions() } };
+
+                case "prompts/get":
+                {
+                    string promptName = paramObj["name"]?.Value<string>() ?? string.Empty;
+                    JObject promptArgs = paramObj["arguments"] as JObject ?? new JObject();
+                    object promptResp = BuildPromptContent(promptName, promptArgs);
+                    return new { jsonrpc = "2.0", id, result = promptResp };
+                }
+
+                default:
+                    return new { jsonrpc = "2.0", id, error = new { code = -32601, message = $"Unsupported MCP method: {method}" } };
+            }
+        }
+
+        #region ==================== 18 个生产级 MCP Tools 定义 ====================
+
+        public static object[] BuildToolDefinitions()
+        {
+            return new object[]
+            {
+                // 1-5: 架构洞察、诊断与配置读取
+                ToolDef("stellarnet_inspect_project", "全面检查当前 Unity 工程中的 StellarNet 2.0 状态、协议/模块/房间组件数、当前场景与运行模式。", new { type = "object", properties = new { } }),
+                ToolDef("stellarnet_diagnose_setup", "一键诊断框架接入健康度（静态代码生成、网络配置、纯 C# 服务端模板），返回缺失项与修复建议。", new { type = "object", properties = new { } }),
+                ToolDef("stellarnet_list_protocols", "列出所有已定义的 [NetMsg] 与 [HttpRoute] 协议及其 MsgId、Scope、方向与命名空间。", new { type = "object", properties = new { } }),
+                ToolDef("stellarnet_list_modules_components", "列出所有 [ServerModule]、[ClientModule] 与 [RoomComponent] 组件，帮助 AI 了解现有业务结构。", new { type = "object", properties = new { } }),
+                ToolDef("stellarnet_list_net_prefabs", "列出工程中所有注册的网络预制体 (Resources/NetPrefabs)，便于 AI 生成实体创建代码。", new { type = "object", properties = new { } }),
+
+                // 6-7: 配置读取与写入
+                ToolDef("stellarnet_get_config", "读取当前 netconfig.json 与 database_config.json 配置详情。", new { type = "object", properties = new { } }),
+                ToolDef("stellarnet_update_config", "更新 netconfig.json（IP/Port/TickRate/MaxConnections）或 database_config.json（InMemory/MySQL/MongoDB）。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        ip = new { type = "string" },
+                        port = new { type = "integer" },
+                        tickRate = new { type = "integer" },
+                        maxConnections = new { type = "integer" },
+                        dbProvider = new { type = "string", description = "InMemory | MySql | MongoDb" },
+                        dbConnectionString = new { type = "string" },
+                        dbName = new { type = "string" }
                     }
-                };
+                }),
+
+                // 8-12: AI 自主全栈脚手架（协议 / 模块 / 房间玩法 / HTTP 接口 / 数据库实体）
+                ToolDef("stellarnet_scaffold_protocol", "自动生成强类型零反射 [NetMsg] 协议 C# 脚本（支持自定义字段列表）。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        protocolName = new { type = "string" },
+                        scope = new { type = "string", description = "Room | Global" },
+                        direction = new { type = "string", description = "C2S | S2C" },
+                        msgId = new { type = "integer" },
+                        fields = new { type = "array", description = "可选字段列表 [{type,name}]" },
+                        outputDir = new { type = "string" }
+                    },
+                    required = new[] { "protocolName" }
+                }),
+                ToolDef("stellarnet_scaffold_module", "一键生成完整 Global 业务模块（Shared 协议 + ServerModule + ClientModule 共 3 个脚本）。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        moduleName = new { type = "string" },
+                        outputDir = new { type = "string" }
+                    },
+                    required = new[] { "moduleName" }
+                }),
+                ToolDef("stellarnet_scaffold_room_component", "一键生成完整房间玩法组件（支持 StateSync 或 Lockstep 模板，含协议 + ServerRoomComponent + ClientRoomComponent）。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        featureName = new { type = "string" },
+                        syncMode = new { type = "string", description = "StateSync | Lockstep" },
+                        outputDir = new { type = "string" }
+                    },
+                    required = new[] { "featureName" }
+                }),
+                ToolDef("stellarnet_scaffold_http_endpoint", "一键生成弱联网 HTTP 接口代码（[HttpRoute] Req/Resp DTO + 服务端路由注册 + 客户端调用方法）。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        endpointName = new { type = "string" },
+                        route = new { type = "string" },
+                        method = new { type = "string", description = "Post | Get" },
+                        allowAnonymous = new { type = "boolean" },
+                        outputDir = new { type = "string" }
+                    },
+                    required = new[] { "endpointName" }
+                }),
+                ToolDef("stellarnet_scaffold_db_entity", "一键生成 IEntityDocument 数据库实体与带 CAS 乐观锁 + DirtyEntityFlusher 的仓储服务类。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        entityName = new { type = "string" },
+                        collectionName = new { type = "string" },
+                        outputDir = new { type = "string" }
+                    },
+                    required = new[] { "entityName" }
+                }),
+
+                // 13-14: 代码生成与场景装配
+                ToolDef("stellarnet_run_codegen", "触发静态协议、模块、房间组件与网络预制体注册表重新生成（写入 Assets/StellarNetLiteGenerated）。", new { type = "object", properties = new { } }),
+                ToolDef("stellarnet_setup_scene_launcher", "在当前 Unity 场景一键装配 StellarNetAppManager + KCP/TCP 传输层节点，或切换打开官方示例场景。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        transport = new { type = "string", description = "kcp | tcp" },
+                        openSampleScene = new { type = "string", description = "可选: StateSyncDemo | LockstepDemo" }
+                    }
+                }),
+
+                // 15-18: 多端联调、纯 C# 控制台服务端运维、导出与构建、审计日志
+                ToolDef("stellarnet_multiplay_control", "控制同进程 Editor Multi-Play（start/stop/status/set_network/add_client），支持 1 Server + N Clients 与弱网模拟。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        action = new { type = "string", description = "start | stop | status | set_network | add_client" },
+                        clientCount = new { type = "integer" },
+                        latencyMs = new { type = "integer" },
+                        jitterMs = new { type = "integer" },
+                        packetLossPercent = new { type = "number" }
+                    },
+                    required = new[] { "action" }
+                }),
+                ToolDef("stellarnet_console_server_control", "运维纯 C# .NET 8 控制台服务端（launch 启动本地控制台服 | status 查询 :18090 状态 | reload_config 触发配置热更 | hotfix 推送热更 DLL）。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        action = new { type = "string", description = "launch | status | reload_config | hotfix" },
+                        adminPort = new { type = "integer" },
+                        dllPath = new { type = "string" }
+                    },
+                    required = new[] { "action" }
+                }),
+                ToolDef("stellarnet_export_server", "导出独立 .NET 8 无头服务端工程（含 ServerHost、ServerHotfix、Config 与 Dockerfile），或一键构建多开示例 .exe。", new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        outputDir = new { type = "string" },
+                        buildSample = new { type = "string", description = "可选: StateSyncDemo | LockstepDemo" }
+                    }
+                }),
+                ToolDef("stellarnet_get_audit_log", "获取最近 MCP 工具调用审计日志。", new
+                {
+                    type = "object",
+                    properties = new { limit = new { type = "integer" } }
+                })
+            };
+        }
+
+        private static object ToolDef(string name, string description, object inputSchema) => new { name, description, inputSchema };
+
+        #endregion
+
+        #region ==================== MCP Resources & Prompts ====================
+
+        private static object[] BuildResourceDefinitions()
+        {
+            return new object[]
+            {
+                new { uri = "stellarnet://docs/skill", name = "StellarNet 2.0 Master Skill Guide", mimeType = "text/markdown", description = "AI 自主使用 StellarNet 2.0 开发多人游戏的完整规范与路线图" },
+                new { uri = "stellarnet://docs/server-db", name = "Server & Database Guide", mimeType = "text/markdown", description = "纯 C# 控制台服、MySQL/MongoDB/InMemory 数据库连接与 HTTP 新增接口指南" },
+                new { uri = "stellarnet://config/netconfig", name = "Runtime NetConfig JSON", mimeType = "application/json", description = "当前项目 netconfig.json 网络配置" },
+                new { uri = "stellarnet://protocols/catalog", name = "Protocol & Module Catalog", mimeType = "application/json", description = "当前工程全部网络协议、模块与房间组件清单" }
+            };
+        }
+
+        private static async Task<object> ReadResourceAsync(string uri, CancellationToken ct)
+        {
+            return await RunOnMainThreadAsync<object>(() =>
+            {
+                string pkgRoot = ServerExporter.ResolvePackageRootPath();
+                if (uri == "stellarnet://docs/skill")
+                {
+                    string p = Path.Combine(pkgRoot, "Skills~", "SKILL.md");
+                    return new { uri, mimeType = "text/markdown", text = File.Exists(p) ? File.ReadAllText(p) : "SKILL.md not found" };
+                }
+                if (uri == "stellarnet://docs/server-db")
+                {
+                    string p = Path.GetFullPath(Path.Combine(pkgRoot, "..", "..", "Docs", "ServerAndDatabaseGuide.md"));
+                    return new { uri, mimeType = "text/markdown", text = File.Exists(p) ? File.ReadAllText(p) : "Guide not found" };
+                }
+                if (uri == "stellarnet://config/netconfig")
+                {
+                    NetConfig cfg = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
+                    return new { uri, mimeType = "application/json", text = JsonConvert.SerializeObject(cfg, Formatting.Indented) };
+                }
+                if (uri == "stellarnet://protocols/catalog")
+                {
+                    return new { uri, mimeType = "application/json", text = JsonConvert.SerializeObject(ListProtocolsInternal(), Formatting.Indented) };
+                }
+                return new { uri, mimeType = "text/plain", text = "Unknown resource URI: " + uri };
+            }, ct).ConfigureAwait(false);
+        }
+
+        private static object[] BuildPromptDefinitions()
+        {
+            return new object[]
+            {
+                new
+                {
+                    name = "create_multiplayer_feature",
+                    description = "从零规划并实现一个完整的多人联机功能模块（自动生成协议、服务端逻辑、客户端逻辑并执行 Codegen + Multi-Play 验证）",
+                    arguments = new[] { new { name = "featureName", description = "功能名称，如 Inventory / MatchArena", required = true }, new { name = "syncMode", description = "StateSync | Lockstep | Http", required = true } }
+                },
+                new
+                {
+                    name = "add_http_api_with_db",
+                    description = "在服务端新增一个带鉴权、幂等防重与 CAS 乐观锁落库的 HTTP 弱联网接口，并在 Unity 客户端接入调用",
+                    arguments = new[] { new { name = "endpointName", description = "接口名称，如 ClaimDailyQuest", required = true } }
+                },
+                new
+                {
+                    name = "deploy_and_hotfix_server",
+                    description = "导出纯 C# .NET 8 无头服务端并验证零断线热更新与配置热重载",
+                    arguments = Array.Empty<object>()
+                }
+            };
+        }
+
+        private static object BuildPromptContent(string name, JObject args)
+        {
+            string feature = args["featureName"]?.Value<string>() ?? "NewFeature";
+            string syncMode = args["syncMode"]?.Value<string>() ?? "StateSync";
+            string endpoint = args["endpointName"]?.Value<string>() ?? "CustomAction";
+
+            string text;
+            if (name == "add_http_api_with_db")
+            {
+                text = $"请使用 StellarNet 2.0 MCP 工具完成以下任务：\n" +
+                       $"1. 调用 `stellarnet_scaffold_db_entity` 生成持久化实体（若需要新表）。\n" +
+                       $"2. 调用 `stellarnet_scaffold_http_endpoint` 生成 `{endpoint}` 接口代码。\n" +
+                       $"3. 完善服务端路由逻辑，使用 `CompareAndSwapAsync` 保证并发安全。\n" +
+                       $"4. 调用 `stellarnet_diagnose_setup` 验证项目健康度。";
+            }
+            else if (name == "deploy_and_hotfix_server")
+            {
+                text = "请使用 StellarNet 2.0 MCP 工具完成服务端部署与热更闭环：\n" +
+                       "1. 调用 `stellarnet_run_codegen` 确保所有协议静态注册表最新。\n" +
+                       "2. 调用 `stellarnet_export_server` 导出独立 .NET 8 服务端。\n" +
+                       "3. 调用 `stellarnet_console_server_control` (action='status') 检查服务端健康，并用 action='hotfix' 零断线推送热更 DLL。";
+            }
+            else
+            {
+                text = $"请作为 StellarNet 2.0 资深联机架构师，使用内置 MCP 工具从零实现多人功能 `{feature}` (同步模式: `{syncMode}`)：\n" +
+                       $"1. 先调用 `stellarnet_inspect_project` 和 `stellarnet_list_protocols` 了解现有协议与模块。\n" +
+                       $"2. 根据 `{syncMode}` 调用 `stellarnet_scaffold_room_component` / `stellarnet_scaffold_module` / `stellarnet_scaffold_http_endpoint` 生成脚手架。\n" +
+                       $"3. 调用 `stellarnet_run_codegen` 刷新静态注册表。\n" +
+                       $"4. 调用 `stellarnet_multiplay_control` 启动同进程多客户端验证联机收发与弱网表现。";
             }
 
             return new
             {
-                jsonrpc = "2.0",
-                id = idToken,
-                error = new { code = -32601, message = $"Method not found: {rpcMethod}" }
+                description = "StellarNet 2.0 Expert Workflow Prompt",
+                messages = new[] { new { role = "user", content = new { type = "text", text } } }
             };
         }
 
-        private static Task<object> ExecuteToolWithAuditAsync(string toolName, JObject args, CancellationToken ct)
+        #endregion
+
+        #region ==================== Tool Execution ====================
+
+        private static async Task<object> ExecuteToolAsync(string toolName, JObject args, CancellationToken ct)
         {
-            return RunOnMainThreadAsync<object>(() =>
+            var sw = Stopwatch.StartNew();
+            return await RunOnMainThreadAsync<object>(() =>
             {
-                var sw = Stopwatch.StartNew();
+                if (!CheckPermission(toolName, out string deniedReason))
+                {
+                    sw.Stop();
+                    StellarNetMcpAuditLog.Record(toolName, allowed: false, success: false, sw.ElapsedMilliseconds, deniedReason);
+                    return new { success = false, denied = true, error = deniedReason };
+                }
+
                 try
                 {
-                    if (!CheckPermission(toolName, out string deniedReason))
-                    {
-                        StellarNetMcpAuditLog.Record(toolName, false, false, sw.ElapsedMilliseconds, deniedReason);
-                        return new { success = false, error = deniedReason };
-                    }
-
-                    object result = ExecuteToolOnMainThread(toolName, args);
-                    StellarNetMcpAuditLog.Record(toolName, true, true, sw.ElapsedMilliseconds, "ok");
+                    object result = DispatchToolOnMainThread(toolName, args);
+                    sw.Stop();
+                    StellarNetMcpAuditLog.Record(toolName, allowed: true, success: true, sw.ElapsedMilliseconds, "OK");
                     return result;
                 }
                 catch (Exception ex)
                 {
-                    StellarNetMcpAuditLog.Record(toolName, true, false, sw.ElapsedMilliseconds, ex.Message);
+                    sw.Stop();
+                    StellarNetMcpAuditLog.Record(toolName, allowed: true, success: false, sw.ElapsedMilliseconds, ex.Message);
                     return new { success = false, error = ex.Message };
                 }
-            }, ct);
+            }, ct).ConfigureAwait(false);
         }
 
         private static bool CheckPermission(string toolName, out string reason)
         {
-            reason = string.Empty;
-            bool isMutating = toolName == "stellarnet_run_codegen" ||
-                              toolName == "stellarnet_scaffold_protocol" ||
-                              toolName == "stellarnet_export_server";
+            bool isWriteTool = toolName != "stellarnet_inspect_project"
+                && toolName != "stellarnet_diagnose_setup"
+                && toolName != "stellarnet_list_protocols"
+                && toolName != "stellarnet_list_modules_components"
+                && toolName != "stellarnet_list_net_prefabs"
+                && toolName != "stellarnet_get_config"
+                && toolName != "stellarnet_get_audit_log";
 
-            if (isMutating && StellarNetMcpSettings.ReadOnlyMode)
+            if (StellarNetMcpSettings.ReadOnlyMode && isWriteTool)
             {
-                reason = $"MCP 当前处于只读模式 (ReadOnlyMode=true)，已拦截写入工具: {toolName}";
+                reason = $"当前处于 ReadOnly 只读模式，已拒绝写入/控制工具: {toolName}";
                 return false;
             }
 
-            switch (toolName)
-            {
-                case "stellarnet_run_codegen" when !StellarNetMcpSettings.AllowCodeGen:
-                    reason = "AllowCodeGen 已禁用"; return false;
-                case "stellarnet_scaffold_protocol" when !StellarNetMcpSettings.AllowScaffold:
-                    reason = "AllowScaffold 已禁用"; return false;
-                case "stellarnet_multiplay_control" when !StellarNetMcpSettings.AllowMultiPlay:
-                    reason = "AllowMultiPlay 已禁用"; return false;
-                case "stellarnet_export_server" when !StellarNetMcpSettings.AllowServerExport:
-                    reason = "AllowServerExport 已禁用"; return false;
-                default:
-                    return true;
-            }
+            if (toolName == "stellarnet_run_codegen" && !StellarNetMcpSettings.AllowCodeGen) { reason = "权限未开启: AllowCodeGen"; return false; }
+            if (toolName.StartsWith("stellarnet_scaffold_", StringComparison.Ordinal) && !StellarNetMcpSettings.AllowScaffold) { reason = "权限未开启: AllowScaffold"; return false; }
+            if (toolName == "stellarnet_update_config" && !StellarNetMcpSettings.AllowConfigWrite) { reason = "权限未开启: AllowConfigWrite"; return false; }
+            if (toolName == "stellarnet_multiplay_control" && !StellarNetMcpSettings.AllowMultiPlay) { reason = "权限未开启: AllowMultiPlay"; return false; }
+            if (toolName == "stellarnet_export_server" && !StellarNetMcpSettings.AllowServerExport) { reason = "权限未开启: AllowServerExport"; return false; }
+            if (toolName == "stellarnet_console_server_control" && !StellarNetMcpSettings.AllowBuildAndConsole) { reason = "权限未开启: AllowBuildAndConsole"; return false; }
+
+            reason = string.Empty;
+            return true;
         }
 
-        private static object ExecuteToolOnMainThread(string toolName, JObject args)
+        private static object DispatchToolOnMainThread(string toolName, JObject args)
         {
             switch (toolName)
             {
                 case "stellarnet_inspect_project":
-                    return InspectProject();
-                case "stellarnet_list_protocols":
-                    return ListProtocols(args.Value<string>("filter") ?? string.Empty);
-                case "stellarnet_list_modules_components":
-                    return ListModulesAndComponents();
-                case "stellarnet_get_config":
-                    return new { success = true, root = NetConfigLoader.LoadRuntimeRootSync().ToString(), config = NetConfigLoader.LoadRuntimeConfigSync() };
-                case "stellarnet_run_codegen":
-                    LiteProtocolScanner.ForceRun();
-                    if (args.Value<bool?>("includePrefabs") == true)
+                {
+                    NetConfig cfg = NetConfigLoader.LoadRuntimeConfigSync();
+                    return new
                     {
-                        NetPrefabScanner.ManualRun();
+                        success = true,
+                        unityVersion = Application.unityVersion,
+                        activeScene = EditorSceneManager.GetActiveScene().path,
+                        isPlaying = EditorApplication.isPlaying,
+                        netConfig = cfg,
+                        diagnostics = StellarNetCodeScaffolder.DiagnoseProject(),
+                        multiPlay = new { isRunning = SharedMultiPlaySession.IsRunning, clientCount = SharedMultiPlaySession.Clients.Count }
+                    };
+                }
+
+                case "stellarnet_diagnose_setup":
+                    return new { success = true, diagnostics = StellarNetCodeScaffolder.DiagnoseProject() };
+
+                case "stellarnet_list_protocols":
+                    return ListProtocolsInternal();
+
+                case "stellarnet_list_modules_components":
+                    return ListModulesAndComponentsInternal();
+
+                case "stellarnet_list_net_prefabs":
+                {
+                    string[] guids = AssetDatabase.FindAssets("t:Prefab");
+                    var prefabs = guids.Select(AssetDatabase.GUIDToAssetPath)
+                        .Where(p => p.Contains("NetPrefabs", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    return new { success = true, count = prefabs.Count, prefabs };
+                }
+
+                case "stellarnet_get_config":
+                {
+                    NetConfig cfg = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
+                    string dbPath = Path.Combine(ServerExporter.ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
+                    DatabaseConfig dbCfg = File.Exists(dbPath) ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbPath)) : new DatabaseConfig();
+                    return new { success = true, netConfig = cfg, databaseConfig = dbCfg };
+                }
+
+                case "stellarnet_update_config":
+                {
+                    NetConfig cfg = NetConfigLoader.LoadRuntimeConfigSync() ?? new NetConfig();
+                    if (args["ip"] != null) cfg.Ip = args["ip"].Value<string>();
+                    if (args["port"] != null) cfg.Port = (ushort)Mathf.Clamp(args["port"].Value<int>(), 1, 65535);
+                    if (args["tickRate"] != null) cfg.TickRate = Mathf.Clamp(args["tickRate"].Value<int>(), 10, 120);
+                    if (args["maxConnections"] != null) cfg.MaxConnections = Mathf.Max(1, args["maxConnections"].Value<int>());
+
+                    string cfgPath = Path.Combine(Application.streamingAssetsPath, "NetConfig", "netconfig.json");
+                    Directory.CreateDirectory(Path.GetDirectoryName(cfgPath));
+                    File.WriteAllText(cfgPath, JsonConvert.SerializeObject(cfg, Formatting.Indented));
+
+                    string dbPath = Path.Combine(ServerExporter.ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
+                    if (args["dbProvider"] != null || args["dbConnectionString"] != null || args["dbName"] != null)
+                    {
+                        DatabaseConfig dbCfg = File.Exists(dbPath) ? JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(dbPath)) : new DatabaseConfig();
+                        if (args["dbProvider"] != null && Enum.TryParse(args["dbProvider"].Value<string>(), true, out DatabaseProviderType pt)) dbCfg.Provider = pt;
+                        if (args["dbConnectionString"] != null) dbCfg.ConnectionString = args["dbConnectionString"].Value<string>();
+                        if (args["dbName"] != null) dbCfg.DatabaseName = args["dbName"].Value<string>();
+                        Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
+                        File.WriteAllText(dbPath, JsonConvert.SerializeObject(dbCfg, Formatting.Indented));
                     }
-                    return new { success = true, message = "协议与组件静态代码生成已触发完成" };
+
+                    AssetDatabase.Refresh();
+                    return new { success = true, message = "配置已更新", netConfig = cfg };
+                }
+
                 case "stellarnet_scaffold_protocol":
-                    return ScaffoldProtocol(args);
+                {
+                    var fields = new List<(string, string)>();
+                    if (args["fields"] is JArray arr)
+                    {
+                        foreach (var item in arr)
+                        {
+                            string t = item["type"]?.Value<string>() ?? "string";
+                            string n = item["name"]?.Value<string>() ?? "Field";
+                            fields.Add((t, n));
+                        }
+                    }
+                    var r = StellarNetCodeScaffolder.ScaffoldProtocol(
+                        args["protocolName"]?.Value<string>(),
+                        args["scope"]?.Value<string>() ?? "Room",
+                        args["direction"]?.Value<string>() ?? "C2S",
+                        args["msgId"]?.Value<int>() ?? 0,
+                        fields,
+                        args["outputDir"]?.Value<string>() ?? "Assets/Scripts/StellarNet/Protocols");
+                    return new { success = r.Success, message = r.Message, files = r.CreatedFiles };
+                }
+
+                case "stellarnet_scaffold_module":
+                {
+                    var r = StellarNetCodeScaffolder.ScaffoldGlobalModule(
+                        args["moduleName"]?.Value<string>(),
+                        args["outputDir"]?.Value<string>() ?? "Assets/Scripts/StellarNet/Modules");
+                    return new { success = r.Success, message = r.Message, files = r.CreatedFiles };
+                }
+
+                case "stellarnet_scaffold_room_component":
+                {
+                    var r = StellarNetCodeScaffolder.ScaffoldRoomComponent(
+                        args["featureName"]?.Value<string>(),
+                        args["syncMode"]?.Value<string>() ?? "StateSync",
+                        args["outputDir"]?.Value<string>() ?? "Assets/Scripts/StellarNet/Rooms");
+                    return new { success = r.Success, message = r.Message, files = r.CreatedFiles };
+                }
+
+                case "stellarnet_scaffold_http_endpoint":
+                {
+                    var r = StellarNetCodeScaffolder.ScaffoldHttpEndpoint(
+                        args["route"]?.Value<string>(),
+                        args["endpointName"]?.Value<string>(),
+                        args["method"]?.Value<string>() ?? "Post",
+                        args["allowAnonymous"]?.Value<bool>() ?? false,
+                        args["outputDir"]?.Value<string>() ?? "Assets/Scripts/StellarNet/HttpEndpoints");
+                    return new { success = r.Success, message = r.Message, files = r.CreatedFiles };
+                }
+
+                case "stellarnet_scaffold_db_entity":
+                {
+                    var r = StellarNetCodeScaffolder.ScaffoldDbEntity(
+                        args["entityName"]?.Value<string>(),
+                        args["collectionName"]?.Value<string>() ?? string.Empty,
+                        args["outputDir"]?.Value<string>() ?? "Assets/Scripts/StellarNet/Persistence");
+                    return new { success = r.Success, message = r.Message, files = r.CreatedFiles };
+                }
+
+                case "stellarnet_run_codegen":
+                {
+                    LiteProtocolScanner.ForceRun();
+                    NetPrefabScanner.ManualRun();
+                    return new { success = true, message = "协议、模块、房间组件与网络预制体静态注册表已全部重新生成" };
+                }
+
+                case "stellarnet_setup_scene_launcher":
+                {
+                    string openScene = args["openSampleScene"]?.Value<string>();
+                    if (!string.IsNullOrWhiteSpace(openScene))
+                    {
+                        string path = StellarNetSampleBuilder.FindScenePath(openScene);
+                        if (string.IsNullOrEmpty(path)) return new { success = false, error = "未找到场景: " + openScene };
+                        EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
+                        return new { success = true, message = "已打开场景: " + path };
+                    }
+                    var r = StellarNetCodeScaffolder.SetupCurrentSceneLauncher(args["transport"]?.Value<string>() ?? "kcp");
+                    return new { success = r.Success, message = r.Message };
+                }
+
                 case "stellarnet_multiplay_control":
-                    return ControlMultiPlay(args);
+                    return HandleMultiPlayControl(args);
+
+                case "stellarnet_console_server_control":
+                    return HandleConsoleServerControl(args);
+
                 case "stellarnet_export_server":
                 {
-                    string outDir = args.Value<string>("outputDirectory");
-                    if (string.IsNullOrWhiteSpace(outDir))
+                    string buildSample = args["buildSample"]?.Value<string>();
+                    if (!string.IsNullOrWhiteSpace(buildSample))
                     {
-                        outDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Build", "StellarNetServer"));
+                        bool ok = StellarNetSampleBuilder.BuildSampleBySceneName(buildSample, buildSample, out string exe);
+                        return new { success = ok, exePath = exe };
                     }
-                    ServerExportResult res = ServerExporter.ExportServerProject(outDir);
+                    string outputDir = args["outputDir"]?.Value<string>();
+                    if (string.IsNullOrWhiteSpace(outputDir)) outputDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ServerBuild"));
+                    ServerExportResult res = ServerExporter.ExportServerProject(outputDir);
                     return new { success = res.Success, outputDirectory = res.OutputDirectory, message = res.Message };
                 }
+
                 case "stellarnet_get_audit_log":
-                    int limit = args.Value<int?>("limit") ?? 30;
+                {
+                    int limit = args["limit"]?.Value<int>() ?? 30;
                     return new { success = true, entries = StellarNetMcpAuditLog.GetSnapshot(limit) };
-                default:
-                    return new { success = false, error = $"未知 StellarNet MCP 工具: {toolName}" };
-            }
-        }
-
-        private static object InspectProject()
-        {
-            string pkgRoot = ServerExporter.ResolvePackageRootPath();
-            bool generatedExists = Directory.Exists(Path.Combine(Application.dataPath, "StellarNetLiteGenerated"));
-            int protocolCount = TypeCache.GetTypesWithAttribute<NetMsgAttribute>().Count;
-            int httpRouteCount = TypeCache.GetTypesWithAttribute<HttpRouteAttribute>().Count;
-            int roomComponentCount = TypeCache.GetTypesWithAttribute<RoomComponentAttribute>().Count;
-            int serverModuleCount = TypeCache.GetTypesWithAttribute<ServerModuleAttribute>().Count;
-            int clientModuleCount = TypeCache.GetTypesWithAttribute<ClientModuleAttribute>().Count;
-
-            return new
-            {
-                success = true,
-                unityVersion = Application.unityVersion,
-                packageId = "com.starrdream.stellarnet",
-                packageVersion = "2.0.0",
-                packageRoot = pkgRoot,
-                generatedDirectoryExists = generatedExists,
-                syncModesSupported = new[] { "HttpWeakNet", "StateSync2.0", "Lockstep" },
-                persistenceProviders = new[] { "InMemory", "MySQL", "MongoDB" },
-                counts = new
-                {
-                    protocols = protocolCount,
-                    httpRoutes = httpRouteCount,
-                    roomComponents = roomComponentCount,
-                    serverModules = serverModuleCount,
-                    clientModules = clientModuleCount
-                },
-                multiPlay = new
-                {
-                    isRunning = SharedMultiPlaySession.IsRunning,
-                    clientCount = SharedMultiPlaySession.Clients.Count
                 }
-            };
-        }
 
-        private static object ListProtocols(string filter)
-        {
-            var netMsgs = TypeCache.GetTypesWithAttribute<NetMsgAttribute>()
-                .Select(t =>
-                {
-                    NetMsgAttribute attr = t.GetCustomAttribute<NetMsgAttribute>();
-                    return new
-                    {
-                        id = attr.Id,
-                        name = t.Name,
-                        fullName = t.FullName,
-                        scope = attr.Scope.ToString(),
-                        dir = attr.Dir.ToString(),
-                        allowUnauthenticated = attr.AllowUnauthenticated
-                    };
-                })
-                .Where(x => string.IsNullOrEmpty(filter) || x.fullName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
-                .OrderBy(x => x.id)
-                .ToList();
-
-            var httpRoutes = TypeCache.GetTypesWithAttribute<HttpRouteAttribute>()
-                .Select(t =>
-                {
-                    HttpRouteAttribute attr = t.GetCustomAttribute<HttpRouteAttribute>();
-                    return new
-                    {
-                        route = attr.Route,
-                        method = attr.Method.ToString(),
-                        allowAnonymous = attr.AllowAnonymous,
-                        name = t.Name,
-                        fullName = t.FullName
-                    };
-                })
-                .ToList();
-
-            return new { success = true, netMsgCount = netMsgs.Count, httpRouteCount = httpRoutes.Count, netMsgs, httpRoutes };
-        }
-
-        private static object ListModulesAndComponents()
-        {
-            var serverModules = TypeCache.GetTypesWithAttribute<ServerModuleAttribute>()
-                .Select(t => new { name = t.Name, fullName = t.FullName })
-                .OrderBy(x => x.name).ToList();
-            var clientModules = TypeCache.GetTypesWithAttribute<ClientModuleAttribute>()
-                .Select(t => new { name = t.Name, fullName = t.FullName })
-                .OrderBy(x => x.name).ToList();
-            var roomComponents = TypeCache.GetTypesWithAttribute<RoomComponentAttribute>()
-                .Select(t => new { name = t.Name, fullName = t.FullName, id = t.GetCustomAttribute<RoomComponentAttribute>()?.Id ?? 0 })
-                .OrderBy(x => x.id).ToList();
-            var featureBridges = TypeCache.GetTypesDerivedFrom<IRuntimeFeatureBridge>()
-                .Where(t => !t.IsAbstract && t.IsClass)
-                .Select(t => t.FullName)
-                .OrderBy(x => x).ToList();
-
-            return new { success = true, serverModules, clientModules, roomComponents, featureBridges };
-        }
-
-        private static object ScaffoldProtocol(JObject args)
-        {
-            string className = (args.Value<string>("className") ?? string.Empty).Trim();
-            int msgId = args.Value<int?>("msgId") ?? 0;
-            string scope = args.Value<string>("scope") ?? "Room";
-            string dir = args.Value<string>("dir") ?? "C2S";
-            string ns = args.Value<string>("namespace") ?? "Game.Shared.Protocol";
-            string outputFolder = args.Value<string>("outputFolder") ?? "Assets/Scripts/Network/Protocols";
-
-            if (string.IsNullOrEmpty(className) || msgId <= 0)
-            {
-                return new { success = false, error = "需要提供合法的 className 和正整数 msgId" };
+                default:
+                    return new { success = false, error = $"Unknown MCP tool: {toolName}" };
             }
-
-            string fullDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", outputFolder));
-            Directory.CreateDirectory(fullDir);
-            string filePath = Path.Combine(fullDir, $"{className}.cs");
-            if (File.Exists(filePath))
-            {
-                return new { success = false, error = $"文件已存在: {filePath}" };
-            }
-
-            string code = $@"using StellarNet.Lite.Shared.Core;
-
-namespace {ns}
-{{
-    [NetMsg({msgId}, NetScope.{scope}, NetDir.{dir})]
-    public sealed class {className}
-    {{
-        // TODO: Add protocol fields
-    }}
-}}
-";
-            File.WriteAllText(filePath, code, Encoding.UTF8);
-            AssetDatabase.Refresh();
-            return new { success = true, filePath = filePath.Replace("\\", "/") };
         }
 
-        private static object ControlMultiPlay(JObject args)
+        private static object HandleMultiPlayControl(JObject args)
         {
-            string action = (args.Value<string>("action") ?? "status").ToLowerInvariant();
+            string action = (args["action"]?.Value<string>() ?? "status").ToLowerInvariant();
             if (action == "start")
             {
-                int clients = args.Value<int?>("clientCount") ?? 3;
-                int tickRate = args.Value<int?>("tickRate") ?? 60;
-                int latencyMs = args.Value<int?>("latencyMs") ?? 0;
-                SharedMultiPlaySession.Start(clients, tickRate, latencyMs);
+                int count = Mathf.Clamp(args["clientCount"]?.Value<int>() ?? 2, 1, 8);
+                SharedMultiPlaySession.Start(count);
             }
             else if (action == "stop")
             {
                 SharedMultiPlaySession.Stop();
             }
-            else if (action == "set_profile" && SharedMultiPlaySession.NetworkProfile != null)
+            else if (action == "add_client")
             {
-                if (args["latencyMs"] != null) SharedMultiPlaySession.NetworkProfile.OneWayLatencyMs = args.Value<int>("latencyMs");
-                if (args["jitterMs"] != null) SharedMultiPlaySession.NetworkProfile.JitterMs = args.Value<int>("jitterMs");
-                if (args["lossRate"] != null) SharedMultiPlaySession.NetworkProfile.PacketLossRate = args.Value<float>("lossRate");
+                SharedMultiPlaySession.AddClient();
+            }
+            else if (action == "set_network")
+            {
+                if (SharedMultiPlaySession.NetworkProfile != null)
+                {
+                    if (args["latencyMs"] != null) SharedMultiPlaySession.NetworkProfile.OneWayLatencyMs = args["latencyMs"].Value<int>();
+                    if (args["jitterMs"] != null) SharedMultiPlaySession.NetworkProfile.JitterMs = args["jitterMs"].Value<int>();
+                    if (args["packetLossPercent"] != null) SharedMultiPlaySession.NetworkProfile.PacketLossRate = args["packetLossPercent"].Value<float>() / 100f;
+                }
             }
 
             return new
             {
                 success = true,
                 isRunning = SharedMultiPlaySession.IsRunning,
-                serverSessions = SharedMultiPlaySession.Server?.App?.Sessions.Count ?? 0,
-                serverRooms = SharedMultiPlaySession.Server?.App?.Rooms.Count ?? 0,
-                clients = SharedMultiPlaySession.Clients.Select(c => new
-                {
-                    clientId = c.ClientId,
-                    connected = c.IsConnected,
-                    state = c.App?.State.ToString() ?? "Stopped",
-                    roomId = c.App?.CurrentRoom?.RoomId ?? "-"
-                }).ToList()
+                clientCount = SharedMultiPlaySession.Clients.Count,
+                latencyMs = SharedMultiPlaySession.NetworkProfile != null ? SharedMultiPlaySession.NetworkProfile.OneWayLatencyMs : 0,
+                jitterMs = SharedMultiPlaySession.NetworkProfile != null ? SharedMultiPlaySession.NetworkProfile.JitterMs : 0
             };
         }
 
-        private static object[] BuildToolDefinitions()
+        private static object HandleConsoleServerControl(JObject args)
         {
-            return new object[]
+            string action = (args["action"]?.Value<string>() ?? "status").ToLowerInvariant();
+            int adminPort = args["adminPort"]?.Value<int>() ?? 18090;
+
+            if (action == "launch")
             {
-                new { name = "stellarnet_inspect_project", description = "Inspect StellarNet 2.0 package version, supported sync modes, protocol/module counts, and Multi-Play status.", inputSchema = new { type = "object", properties = new { } } },
-                new { name = "stellarnet_list_protocols", description = "List all [NetMsg] and [HttpRoute] protocols in the Unity project.", inputSchema = new { type = "object", properties = new { filter = new { type = "string", description = "Optional case-insensitive substring filter." } } } },
-                new { name = "stellarnet_list_modules_components", description = "List all [ServerModule], [ClientModule], [RoomComponent], and IRuntimeFeatureBridge types.", inputSchema = new { type = "object", properties = new { } } },
-                new { name = "stellarnet_get_config", description = "Read the active StellarNet runtime NetConfig.", inputSchema = new { type = "object", properties = new { } } },
-                new { name = "stellarnet_run_codegen", description = "Run LiteProtocolScanner (and optionally NetPrefabScanner) to regenerate static registries.", inputSchema = new { type = "object", properties = new { includePrefabs = new { type = "boolean" } } } },
-                new { name = "stellarnet_scaffold_protocol", description = "Generate a new [NetMsg] protocol C# file in Assets/.", inputSchema = new { type = "object", required = new[] { "className", "msgId" }, properties = new { className = new { type = "string" }, msgId = new { type = "integer" }, scope = new { type = "string", @enum = new[] { "Global", "Room" } }, dir = new { type = "string", @enum = new[] { "C2S", "S2C" } }, @namespace = new { type = "string" }, outputFolder = new { type = "string" } } } },
-                new { name = "stellarnet_multiplay_control", description = "Start, stop, query, or tune simulated network profile for the in-process Editor Multi-Play session (1 Server + N Clients).", inputSchema = new { type = "object", properties = new { action = new { type = "string", @enum = new[] { "status", "start", "stop", "set_profile" } }, clientCount = new { type = "integer" }, tickRate = new { type = "integer" }, latencyMs = new { type = "integer" }, jitterMs = new { type = "integer" }, lossRate = new { type = "number" } } } },
-                new { name = "stellarnet_export_server", description = "Export a standalone .NET 8 headless server solution (ServerHost + ServerHotfix + PersistenceProviders + Dockerfile).", inputSchema = new { type = "object", properties = new { outputDirectory = new { type = "string" } } } },
-                new { name = "stellarnet_get_audit_log", description = "Fetch recent StellarNet MCP audit log entries.", inputSchema = new { type = "object", properties = new { limit = new { type = "integer" } } } }
-            };
+                bool ok = StellarNetSampleBuilder.LaunchPureCSharpConsoleServer(out string info);
+                return new { success = ok, message = info };
+            }
+
+            using (var wc = new WebClient { Encoding = Encoding.UTF8 })
+            {
+                if (action == "status")
+                {
+                    string json = wc.DownloadString($"http://127.0.0.1:{adminPort}/admin/status");
+                    return new { success = true, serverStatus = JObject.Parse(json) };
+                }
+                if (action == "reload_config")
+                {
+                    string resp = wc.UploadString($"http://127.0.0.1:{adminPort}/admin/reload-config", "POST", "{}");
+                    return new { success = true, response = resp };
+                }
+                if (action == "hotfix")
+                {
+                    string dllPath = args["dllPath"]?.Value<string>() ?? string.Empty;
+                    wc.Headers[HttpRequestHeader.ContentType] = "application/json";
+                    string resp = wc.UploadString($"http://127.0.0.1:{adminPort}/admin/hotfix", "POST", JsonConvert.SerializeObject(new { dllPath }));
+                    return new { success = true, response = resp };
+                }
+            }
+
+            return new { success = false, error = "Unsupported action: " + action };
+        }
+
+        private static object ListProtocolsInternal()
+        {
+            var netMsgs = new List<object>();
+            var httpRoutes = new List<object>();
+
+            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] types;
+                try { types = asm.GetTypes(); } catch { continue; }
+                foreach (Type t in types)
+                {
+                    var netAttr = (NetMsgAttribute)Attribute.GetCustomAttribute(t, typeof(NetMsgAttribute));
+                    if (netAttr != null)
+                    {
+                        netMsgs.Add(new { id = netAttr.Id, name = t.Name, fullName = t.FullName, scope = netAttr.Scope.ToString(), dir = netAttr.Dir.ToString() });
+                    }
+                    var httpAttr = (HttpRouteAttribute)Attribute.GetCustomAttribute(t, typeof(HttpRouteAttribute));
+                    if (httpAttr != null)
+                    {
+                        httpRoutes.Add(new { route = httpAttr.Route, method = httpAttr.Method.ToString(), allowAnonymous = httpAttr.AllowAnonymous, requestType = t.FullName });
+                    }
+                }
+            }
+
+            return new { success = true, netProtocolCount = netMsgs.Count, httpRouteCount = httpRoutes.Count, netProtocols = netMsgs, httpRoutes };
+        }
+
+        private static object ListModulesAndComponentsInternal()
+        {
+            var serverMods = new List<object>();
+            var clientMods = new List<object>();
+            var roomComps = new List<object>();
+
+            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] types;
+                try { types = asm.GetTypes(); } catch { continue; }
+                foreach (Type t in types)
+                {
+                    var sm = (ServerModuleAttribute)Attribute.GetCustomAttribute(t, typeof(ServerModuleAttribute));
+                    if (sm != null) serverMods.Add(new { name = sm.Name, displayName = sm.DisplayName, type = t.FullName });
+                    var cm = (ClientModuleAttribute)Attribute.GetCustomAttribute(t, typeof(ClientModuleAttribute));
+                    if (cm != null) clientMods.Add(new { name = cm.Name, displayName = cm.DisplayName, type = t.FullName });
+                    var rc = (RoomComponentAttribute)Attribute.GetCustomAttribute(t, typeof(RoomComponentAttribute));
+                    if (rc != null) roomComps.Add(new { id = rc.Id, name = rc.Name, displayName = rc.DisplayName, type = t.FullName });
+                }
+            }
+
+            return new { success = true, serverModules = serverMods, clientModules = clientMods, roomComponents = roomComps };
         }
 
         private static async Task<string> ReadBodyAsync(HttpListenerRequest req)
         {
-            if (!req.HasEntityBody) return string.Empty;
-            using (var reader = new StreamReader(req.InputStream, Encoding.UTF8))
+            if (req.InputStream == null) return string.Empty;
+            using (var reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8))
             {
                 return await reader.ReadToEndAsync().ConfigureAwait(false);
             }
         }
 
-        private static async Task WriteJsonAsync(HttpListenerResponse response, int statusCode, object payload)
+        private static async Task WriteJsonAsync(HttpListenerResponse resp, int statusCode, object payload)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload, Formatting.Indented));
-            response.StatusCode = statusCode;
-            response.ContentType = "application/json; charset=utf-8";
-            response.ContentLength64 = bytes.Length;
-            await response.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
-            response.OutputStream.Close();
+            resp.StatusCode = statusCode;
+            resp.ContentType = "application/json; charset=utf-8";
+            resp.ContentLength64 = bytes.Length;
+            await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+            resp.OutputStream.Close();
         }
+
+        #endregion
     }
 }
 #endif

@@ -18,12 +18,12 @@ using UnityEngine.UI;
 namespace StellarNet.Lite.Samples.LockstepDemo
 {
     /// <summary>
-    /// 完整闭环 3D 人形定点数帧同步案例（零 TMP，内置 Text，支持中英文切换与多开构建）。
-    /// 完整游戏闭环：
-    /// 1) 启动连接（直连纯 C# 控制台服务端 127.0.0.1:7780 / Unity Host / 多开 Client / 单机 Solo）
-    /// 2) 房间大厅（查看成员列表 -> 准备/取消准备 -> 开始对局）
-    /// 3) 3D Fix64 抢金币竞技场（20Hz 确定性碰撞、DeterministicRandom 刷金币、1 挥手 / 2 热舞、晚加入自动追帧、实时 StateHash 校验）
-    /// 4) 局末结算与确定性录像回放（零网络流量本地 100% 复现整局对局 -> 返回大厅再来一局）
+    /// StellarNet Lite 2.0 官方精品案例 2：定点数 3D 人形帧同步竞技场（完整闭环 + 确定性自由行动 Bot + 录像回放）。
+    /// - 玩家角色 100% 仅由玩家 WASD/方向键手动控制，绝对不会自动乱跑
+    /// - 支持随时点击「+ 添加 Bot / - 移除 Bot」增删自由行动的确定性 Bot（走 Fix64 + DeterministicRandom，全端 StateHash 100% 一致）
+    /// - 真实带贴图人形角色 (worker.fbx + Social.controller，applyRootMotion=false)，完整支持 Idle / Walk / Wave 摆手打招呼 / Talk 交谈互动
+    /// - 完整闭环：连接纯 C# 控制台服 (:7780) 或 Host/Solo -> 大厅准备 -> 30秒抢金币对局 -> 结算 -> 确定性录像回放 -> 再来一局
+    /// - 零 TMP 依赖（内置 Text + 程序圆角玻璃拟态 UI + 一键中英文切换）
     /// </summary>
     public sealed class LockstepSampleBehaviour : MonoBehaviour
     {
@@ -41,64 +41,46 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
         private const int LogicTickRate = 20;
         private const float FixedStepSec = 1f / LogicTickRate;
-        private const int DefaultMatchDurationFrames = 20 * 20; // 20 秒一局
+        private const int DefaultMatchFrames = 30 * LogicTickRate; // 30 秒完整对局
 
-        [Header("3D 角色与动画素材 (自动绑定)")]
-        [SerializeField] private GameObject humanModelPrefab;
+        [Header("3D 角色与动画素材 (由场景自动绑定)")]
+        [SerializeField] private GameObject characterModelPrefab;
         [SerializeField] private RuntimeAnimatorController socialAnimatorController;
 
-        private enum RunMode { None, ClientToConsole, Host, Solo }
+        private enum RunMode { None, ConsoleServer, UnityHost, Solo }
         private enum GamePhase { Launcher = -1, Lobby = 0, Playing = 1, Settled = 2, Replaying = 3 }
 
-        [Serializable]
-        private sealed class PlayerMeta { public int PlayerId; public string Nickname; public bool Ready; }
-        [Serializable]
-        private sealed class JoinReqDto { public string Nickname; }
-        [Serializable]
-        private sealed class ReadyReqDto { public bool Ready; }
-        [Serializable]
-        private sealed class InputItemDto { public int PlayerId; public long MoveXRaw; public long MoveZRaw; public uint ActionButtons; }
-        [Serializable]
-        private sealed class FramePacketDto
-        {
-            public int FrameId;
-            public List<InputItemDto> Inputs = new List<InputItemDto>();
-            public List<PlayerMeta> JoinedPlayers = new List<PlayerMeta>();
-        }
-        [Serializable]
-        private sealed class WelcomeDto
-        {
-            public int AssignedPlayerId;
-            public ulong RandomSeed;
-            public int TickRate;
-            public int Phase;
-            public int MatchDurationFrames;
-            public List<PlayerMeta> Roster = new List<PlayerMeta>();
-            public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>();
-        }
-        [Serializable]
-        private sealed class RoomStateDto
-        {
-            public int Phase;
-            public ulong RandomSeed;
-            public int MatchDurationFrames;
-            public List<PlayerMeta> Roster = new List<PlayerMeta>();
-        }
-        [Serializable]
-        private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
-        [Serializable]
-        private sealed class SyncStatusDto { public int FrameId; public bool Matched; public int OnlineCount; public string Detail; }
-        [Serializable]
-        private sealed class MatchResultDto { public int TotalFrames; public string Summary; public List<string> PlayerNames = new List<string>(); }
+        [Serializable] private sealed class PlayerMeta { public int PlayerId; public string Nickname; public bool Ready; public bool IsBot; }
+        [Serializable] private sealed class JoinReqDto { public string Nickname; }
+        [Serializable] private sealed class ReadyReqDto { public bool Ready; }
+        [Serializable] private sealed class InputItemDto { public int PlayerId; public long MoveXRaw; public long MoveZRaw; public uint ActionButtons; }
+        [Serializable] private sealed class FramePacketDto { public int FrameId; public List<InputItemDto> Inputs = new List<InputItemDto>(); public List<PlayerMeta> JoinedPlayers = new List<PlayerMeta>(); }
+        [Serializable] private sealed class WelcomeDto { public int AssignedPlayerId; public ulong RandomSeed; public int TickRate; public int Phase; public int MatchDurationFrames; public List<PlayerMeta> Roster = new List<PlayerMeta>(); public List<FramePacketDto> HistoryFrames = new List<FramePacketDto>(); }
+        [Serializable] private sealed class RoomStateDto { public int Phase; public ulong RandomSeed; public int MatchDurationFrames; public List<PlayerMeta> Roster = new List<PlayerMeta>(); }
+        [Serializable] private sealed class HashReportDto { public int FrameId; public int PlayerId; public ulong StateHash; }
+        [Serializable] private sealed class SyncStatusDto { public int FrameId; public bool Matched; public int OnlineCount; public string Detail; }
+        [Serializable] private sealed class MatchResultDto { public int TotalFrames; public string Summary; }
 
-        private sealed class PlayerVisualState
+        private sealed class AvatarVisual
         {
             public int PlayerId;
-            public GameObject RootGo;
+            public GameObject Root;
             public Animator Animator;
             public Text NameTag;
-            public string CurrentAnim = "Idle";
-            public float ActionLockUntil;
+            public Text BubbleText;
+            public Image BubbleBg;
+            public float BubbleHideAt;
+            public byte LastAnim = 255;
+            public float EmoteLockUntil;
+        }
+
+        private sealed class DeterministicBotState
+        {
+            public int EntityId;
+            public int TargetX;
+            public int TargetZ;
+            public int WaitTicks;
+            public bool ChasingCoin;
         }
 
         private sealed class CoinArenaSimulation : ILockstepSimulation
@@ -112,13 +94,15 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
             public readonly Dictionary<int, PlayerMeta> Roster = new Dictionary<int, PlayerMeta>();
             public readonly Dictionary<int, int> Scores = new Dictionary<int, int>();
-            public readonly Dictionary<int, uint> LastActionButtons = new Dictionary<int, uint>();
-            public FixVec3 CoinPosition { get; private set; }
-            public int TotalCoinsCollected { get; private set; }
+            public readonly Dictionary<int, uint> LastActions = new Dictionary<int, uint>();
+            public readonly List<DeterministicBotState> Bots = new List<DeterministicBotState>();
+            public FixVec3 CoinPos { get; private set; }
+            public int TotalCoins { get; private set; }
 
             private readonly DeterministicRandom _rng;
-            private readonly Fix64 _speed = Fix64.FromInt(5);
-            private readonly Fix64 _coinCollectDistSq = Fix64.FromMilli(1600); // 1.26m 半径拾取
+            private readonly Fix64 _playerSpeed = Fix64.FromInt(5);
+            private readonly Fix64 _botSpeed = Fix64.FromMilli(3200);
+            private readonly Fix64 _collectDistSq = Fix64.FromMilli(1600);
 
             public CoinArenaSimulation(ulong seed)
             {
@@ -126,12 +110,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 RespawnCoin();
             }
 
-            private void RespawnCoin()
-            {
-                int cx = _rng.NextRange(-6, 7);
-                int cz = _rng.NextRange(-3, 4);
-                CoinPosition = new FixVec3(Fix64.FromInt(cx), Fix64.Zero, Fix64.FromInt(cz));
-            }
+            private void RespawnCoin() => CoinPos = new FixVec3(Fix64.FromInt(_rng.NextRange(-6, 7)), Fix64.Zero, Fix64.FromInt(_rng.NextRange(-3, 4)));
 
             public void EnsurePlayerSpawned(PlayerMeta meta)
             {
@@ -148,6 +127,26 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     Position = new FixVec3(Fix64.FromInt(col * 3 + 1), Fix64.Zero, Fix64.FromInt(row * 2)),
                     Radius = Fix64.FromMilli(650)
                 });
+
+                if (meta.IsBot)
+                {
+                    Bots.Add(new DeterministicBotState
+                    {
+                        EntityId = meta.PlayerId,
+                        TargetX = _rng.NextRange(-6, 7),
+                        TargetZ = _rng.NextRange(-3, 4),
+                        WaitTicks = 0,
+                        ChasingCoin = (meta.PlayerId % 2 == 0)
+                    });
+                }
+            }
+
+            public void RemoveBot(int entityId)
+            {
+                World.RemoveBody(entityId);
+                Roster.Remove(entityId);
+                Scores.Remove(entityId);
+                Bots.RemoveAll(b => b.EntityId == entityId);
             }
 
             public void ApplyJoinedPlayers(List<PlayerMeta> joined)
@@ -158,28 +157,70 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
             public void StepFrame(LockstepFrameData frame, Fix64 fixedDeltaTime)
             {
+                // 1. 应用所有真实玩家手动输入（绝对不自动操控玩家！）
                 for (int i = 0; i < frame.Inputs.Count; i++)
                 {
                     LockstepPlayerInput inp = frame.Inputs[i];
-                    LockstepBody body = World.GetBody(inp.PlayerId);
-                    if (body == null) continue;
+                    LockstepBody b = World.GetBody(inp.PlayerId);
+                    if (b == null) continue;
+                    if (Roster.TryGetValue(inp.PlayerId, out PlayerMeta m) && m.IsBot) continue;
+
                     var dir = new FixVec3(Fix64.FromRaw(inp.MoveXRaw), Fix64.Zero, Fix64.FromRaw(inp.MoveZRaw));
-                    body.Velocity = (dir.SqrMagnitude.RawValue > 0L ? dir.Normalized : FixVec3.Zero) * _speed;
-                    LastActionButtons[inp.PlayerId] = inp.ActionMask;
+                    b.Velocity = (dir.SqrMagnitude.RawValue > 0L ? dir.Normalized : FixVec3.Zero) * _playerSpeed;
+                    LastActions[inp.PlayerId] = inp.ActionMask;
                 }
 
+                // 2. 确定性更新全部自由行动 Bot（全定点数 + DeterministicRandom，双端 100% 比特一致！）
+                for (int i = 0; i < Bots.Count; i++)
+                {
+                    DeterministicBotState bot = Bots[i];
+                    LockstepBody body = World.GetBody(bot.EntityId);
+                    if (body == null) continue;
+
+                    LastActions[bot.EntityId] = 0;
+                    if (bot.WaitTicks > 0)
+                    {
+                        bot.WaitTicks--;
+                        body.Velocity = FixVec3.Zero;
+                        continue;
+                    }
+
+                    FixVec3 goal = bot.ChasingCoin
+                        ? CoinPos
+                        : new FixVec3(Fix64.FromInt(bot.TargetX), Fix64.Zero, Fix64.FromInt(bot.TargetZ));
+
+                    FixVec3 diff = goal - body.Position;
+                    if (diff.SqrMagnitude <= Fix64.FromMilli(400))
+                    {
+                        bot.TargetX = _rng.NextRange(-6, 7);
+                        bot.TargetZ = _rng.NextRange(-3, 4);
+                        bot.ChasingCoin = _rng.NextRange(0, 10) < 5;
+                        bot.WaitTicks = _rng.NextRange(25, 65);
+                        body.Velocity = FixVec3.Zero;
+                        // 停下时随机摆手打招呼或交谈互动！
+                        int emoteRoll = _rng.NextRange(0, 3);
+                        if (emoteRoll == 1) LastActions[bot.EntityId] = 1u;
+                        else if (emoteRoll == 2) LastActions[bot.EntityId] = 2u;
+                    }
+                    else
+                    {
+                        body.Velocity = diff.Normalized * _botSpeed;
+                    }
+                }
+
+                // 3. 确定性物理步进与碰撞分离
                 World.Step(fixedDeltaTime);
 
-                // 确定性抢金币判定（按 EntityId 严格升序遍历，全端比特级一致）
+                // 4. 确定性抢金币判定
                 IReadOnlyList<LockstepBody> bodies = World.Bodies;
                 for (int i = 0; i < bodies.Count; i++)
                 {
                     LockstepBody b = bodies[i];
-                    FixVec3 diff = b.Position - CoinPosition;
-                    if (diff.SqrMagnitude <= _coinCollectDistSq)
+                    if ((b.Position - CoinPos).SqrMagnitude <= _collectDistSq)
                     {
                         Scores[b.EntityId] = (Scores.TryGetValue(b.EntityId, out int s) ? s : 0) + 10;
-                        TotalCoinsCollected++;
+                        TotalCoins++;
+                        LastActions[b.EntityId] = 1u; // 抢到金币挥手庆祝！
                         RespawnCoin();
                         break;
                     }
@@ -189,9 +230,9 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             public ulong ComputeStateHash()
             {
                 ulong h = World.ComputeStateHash();
-                h ^= (ulong)CoinPosition.X.RawValue * 1099511628211UL;
-                h ^= (ulong)CoinPosition.Z.RawValue * 14695981039346656037UL;
-                h ^= (ulong)TotalCoinsCollected * 31UL;
+                h ^= (ulong)CoinPos.X.RawValue * 1099511628211UL;
+                h ^= (ulong)CoinPos.Z.RawValue * 14695981039346656037UL;
+                h ^= (ulong)TotalCoins * 31UL;
                 return h;
             }
         }
@@ -207,11 +248,11 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
         private GameObject _transportGo;
         private INetworkTransport _transport;
-        private uint _seqCounter = 1;
+        private uint _seq = 1;
 
-        // 本地内置 Host 服务端状态 (仅 Host 模式启用；ClientToConsole 模式由纯 C# 控制台服接管)
+        // Host 内置权威服状态
         private LockstepFrameServer _hostServer;
-        private readonly Dictionary<int, int> _hostConnToPlayer = new Dictionary<int, int>();
+        private readonly Dictionary<int, int> _hostConnToPid = new Dictionary<int, int>();
         private readonly Dictionary<int, PlayerMeta> _hostRoster = new Dictionary<int, PlayerMeta>();
         private readonly List<PlayerMeta> _hostPendingJoins = new List<PlayerMeta>();
         private readonly List<FramePacketDto> _hostHistory = new List<FramePacketDto>();
@@ -219,42 +260,38 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private int _hostPhase;
         private float _hostTickAccum;
 
-        // 客户端状态
+        // 客户端与回放状态
         private CoinArenaSimulation _sim;
         private LockstepSimulationRunner _runner;
+        private CoinArenaSimulation _soloSimB;
+        private LockstepSimulationRunner _soloRunnerB;
         private ulong _matchSeed = 20260501UL;
-        private int _matchDurationFrames = DefaultMatchDurationFrames;
-        private int _localPlayerId;
+        private int _matchDurationFrames = DefaultMatchFrames;
+        private int _localPlayerId = 1;
         private bool _localReady;
         private bool _connected;
+        private int _nextBotEntityId = 100;
         private List<PlayerMeta> _lobbyRoster = new List<PlayerMeta>();
-        private readonly List<FramePacketDto> _recordedMatchFrames = new List<FramePacketDto>();
+        private readonly List<FramePacketDto> _recordedFrames = new List<FramePacketDto>();
         private int _replayCursor;
         private float _replayAccum;
         private float _inputSendAccum;
+        private float _soloAccum;
         private uint _pendingAction;
 
-        // Solo 双端对比
-        private CoinArenaSimulation _soloSimB;
-        private LockstepSimulationRunner _soloRunnerB;
-        private float _soloAccum;
-        private bool _soloAutoPilot = true;
-
-        // 校验与结算
         private bool _desyncDetected;
         private string _desyncDetail = string.Empty;
-        private string _settlementSummary = string.Empty;
 
-        // 3D 场景对象
+        // 3D 与 UI
         private GameObject _arenaRoot;
         private Transform _coinVisual;
-        private Camera _mainCam;
-        private readonly Dictionary<int, PlayerVisualState> _visuals = new Dictionary<int, PlayerVisualState>();
+        private Camera _cam;
+        private readonly Dictionary<int, AvatarVisual> _visuals = new Dictionary<int, AvatarVisual>();
 
-        // UI 对象
         private Font _font;
+        private Sprite _roundedSprite;
         private Canvas _canvas;
-        private Transform _nameTagContainer;
+        private Transform _tagsRoot;
         private GameObject _launcherPanel;
         private GameObject _lobbyPanel;
         private GameObject _hudPanel;
@@ -263,10 +300,11 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private InputField _ipInput;
         private InputField _portInput;
         private InputField _nameInput;
-        private Text _lobbyRosterText;
-        private Text _hudMetricsText;
-        private Text _hashBadgeText;
-        private Image _hashBadgeBg;
+        private Text _lobbyText;
+        private Text _topMetricsText;
+        private Text _hashPillText;
+        private Image _hashPillBg;
+        private Text _botBtnText;
         private Text _logText;
         private Text _settlementText;
 
@@ -278,12 +316,14 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private static readonly int AnimWave = Animator.StringToHash("Wave");
         private static readonly int AnimDance = Animator.StringToHash("Dance");
 
+        private static readonly string[] BotNames = { "Bot_Rex", "Bot_Kai", "Bot_Aria", "Bot_Zed", "Bot_Mei", "Bot_Leo" };
         private static readonly Color[] Palette =
         {
-            new Color(0.22f, 0.86f, 0.48f),
-            new Color(0.24f, 0.66f, 0.98f),
-            new Color(0.96f, 0.58f, 0.22f),
-            new Color(0.86f, 0.36f, 0.86f)
+            new Color(0.16f, 0.84f, 0.56f),
+            new Color(0.24f, 0.64f, 0.98f),
+            new Color(0.96f, 0.60f, 0.22f),
+            new Color(0.76f, 0.42f, 0.96f),
+            new Color(0.96f, 0.82f, 0.22f)
         };
 
         private string T(string zh, string en) => _isChinese ? zh : en;
@@ -292,6 +332,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         {
             Application.runInBackground = true;
             _nickname = "Hero_" + UnityEngine.Random.Range(10, 99);
+            _roundedSprite = CreateRoundedRectSprite(64, 14);
         }
 
         private void Start()
@@ -311,29 +352,27 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             {
                 string a = args[i];
                 if (string.Equals(a, "--mode", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) modeArg = args[++i];
-                else if (string.Equals(a, "--transport", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) _useKcp = !string.Equals(args[++i], "tcp", StringComparison.OrdinalIgnoreCase);
                 else if (string.Equals(a, "--ip", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) _ip = args[++i];
                 else if (string.Equals(a, "--port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length && int.TryParse(args[++i], out int p)) _port = p;
                 else if (string.Equals(a, "--name", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) _nickname = args[++i];
             }
-
-            if (string.Equals(modeArg, "client", StringComparison.OrdinalIgnoreCase)) StartMode(RunMode.ClientToConsole);
-            else if (string.Equals(modeArg, "host", StringComparison.OrdinalIgnoreCase)) StartMode(RunMode.Host);
+            if (string.Equals(modeArg, "client", StringComparison.OrdinalIgnoreCase)) StartMode(RunMode.ConsoleServer);
+            else if (string.Equals(modeArg, "host", StringComparison.OrdinalIgnoreCase)) StartMode(RunMode.UnityHost);
             else if (string.Equals(modeArg, "solo", StringComparison.OrdinalIgnoreCase)) StartMode(RunMode.Solo);
         }
 
-        private void SwitchPhase(GamePhase phase)
+        private void SwitchPhase(GamePhase p)
         {
-            _phase = phase;
-            if (_launcherPanel != null) _launcherPanel.SetActive(phase == GamePhase.Launcher);
-            if (_lobbyPanel != null) _lobbyPanel.SetActive(phase == GamePhase.Lobby);
-            if (_hudPanel != null) _hudPanel.SetActive(phase == GamePhase.Playing || phase == GamePhase.Replaying);
-            if (_settlementPanel != null) _settlementPanel.SetActive(phase == GamePhase.Settled);
-            if (_coinVisual != null) _coinVisual.gameObject.SetActive(phase == GamePhase.Playing || phase == GamePhase.Replaying);
+            _phase = p;
+            if (_launcherPanel != null) _launcherPanel.SetActive(p == GamePhase.Launcher);
+            if (_lobbyPanel != null) _lobbyPanel.SetActive(p == GamePhase.Lobby);
+            if (_hudPanel != null) _hudPanel.SetActive(p == GamePhase.Playing || p == GamePhase.Replaying);
+            if (_settlementPanel != null) _settlementPanel.SetActive(p == GamePhase.Settled);
+            if (_coinVisual != null) _coinVisual.gameObject.SetActive(p == GamePhase.Playing || p == GamePhase.Replaying);
             RefreshLocalization();
         }
 
-        #region ==================== 启动与联机 ====================
+        #region ==================== 启动与 Bot 增删 ====================
 
         private void StartMode(RunMode mode)
         {
@@ -346,7 +385,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             _desyncDetected = false;
             _desyncDetail = string.Empty;
             _localReady = false;
-            _recordedMatchFrames.Clear();
+            _recordedFrames.Clear();
 
             if (mode == RunMode.Solo)
             {
@@ -354,48 +393,43 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 return;
             }
 
-            _transportGo = new GameObject(_useKcp ? "LockstepKcpTransport" : "LockstepTcpTransport");
+            _transportGo = new GameObject("LockstepTransport");
             _transport = _useKcp
                 ? (INetworkTransport)_transportGo.AddComponent<KcpTransportProvider>()
                 : (INetworkTransport)_transportGo.AddComponent<TcpTransportProvider>();
             _transport.ApplyConfig(new NetConfig { Ip = _ip, Port = (ushort)_port, TickRate = LogicTickRate });
 
-            if (mode == RunMode.Host)
+            if (mode == RunMode.UnityHost)
             {
-                SetupEmbeddedHostServer();
-                _transport.OnServerClientConnectedEvent += cid => AppendLog(T($"[Host] 玩家连入 ConnId={cid}", $"[Host] Client connected ConnId={cid}"));
-                _transport.OnServerClientDisconnectedEvent += OnHostClientDisconnected;
-                _transport.OnServerReceivePacketEvent += OnHostReceivePacket;
+                _hostConnToPid.Clear();
+                _hostRoster.Clear();
+                _hostPendingJoins.Clear();
+                _hostHistory.Clear();
+                _hostNextPid = 1;
+                _hostPhase = 0;
+                _transport.OnServerClientDisconnectedEvent += OnHostDisconnected;
+                _transport.OnServerReceivePacketEvent += OnHostReceive;
             }
 
-            _transport.OnClientConnectedEvent += OnClientConnected;
-            _transport.OnClientDisconnectedEvent += () =>
+            _transport.OnClientConnectedEvent += () =>
             {
-                _connected = false;
-                AppendLog(T("[断线] 与帧同步服务端断开连接", "[Disconnected] Lost connection to Lockstep server"));
+                _connected = true;
+                SendToServer(MsgJoinReq, new JoinReqDto { Nickname = _nickname });
             };
-            _transport.OnClientReceivePacketEvent += OnClientReceivePacket;
+            _transport.OnClientDisconnectedEvent += () => { _connected = false; AppendLog(T("[断线] 与帧同步服务端断开连接", "[Disconnected]")); };
+            _transport.OnClientReceivePacketEvent += OnClientReceive;
 
             SwitchPhase(GamePhase.Lobby);
-            if (mode == RunMode.Host)
-            {
-                _transport.StartHost();
-                AppendLog(T($"[Unity Host 启动] {(_useKcp ? "KCP" : "TCP")} {_ip}:{_port}，等待多开客户端连入并点击准备！", $"[Host Started] {(_useKcp ? "KCP" : "TCP")} {_ip}:{_port}"));
-            }
-            else
-            {
-                _transport.StartClient();
-                AppendLog(T($"[连接纯 C# 控制台服] 正在连入 {(_useKcp ? "KCP" : "TCP")} {_ip}:{_port}...", $"[Connecting Console Server] {(_useKcp ? "KCP" : "TCP")} {_ip}:{_port}..."));
-            }
+            if (mode == RunMode.UnityHost) _transport.StartHost();
+            else _transport.StartClient();
         }
 
         private void StartSoloMatch()
         {
             _matchSeed = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            _matchDurationFrames = DefaultMatchDurationFrames;
+            _matchDurationFrames = DefaultMatchFrames;
             _hostServer = new LockstepFrameServer(_matchSeed, LogicTickRate);
             _hostServer.RegisterPlayer(1);
-            _hostServer.RegisterPlayer(2);
             _hostServer.OnDesyncDetected += r =>
             {
                 _desyncDetected = true;
@@ -406,279 +440,228 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             ClearVisuals();
             _sim = new CoinArenaSimulation(_matchSeed);
             _soloSimB = new CoinArenaSimulation(_matchSeed);
-            var p1 = new PlayerMeta { PlayerId = 1, Nickname = _nickname + " (A)", Ready = true };
-            var p2 = new PlayerMeta { PlayerId = 2, Nickname = "AI_Rival (B)", Ready = true };
-            _sim.EnsurePlayerSpawned(p1);
-            _sim.EnsurePlayerSpawned(p2);
-            _soloSimB.EnsurePlayerSpawned(p1);
-            _soloSimB.EnsurePlayerSpawned(p2);
+
+            var human = new PlayerMeta { PlayerId = 1, Nickname = _nickname, Ready = true, IsBot = false };
+            _sim.EnsurePlayerSpawned(human);
+            _soloSimB.EnsurePlayerSpawned(human);
 
             _runner = new LockstepSimulationRunner(_sim, LogicTickRate);
             _soloRunnerB = new LockstepSimulationRunner(_soloSimB, LogicTickRate);
             _localPlayerId = 1;
             _connected = true;
-            _soloAutoPilot = true;
             _soloAccum = 0f;
-            _recordedMatchFrames.Clear();
+            _nextBotEntityId = 100;
+            _recordedFrames.Clear();
+
+            // 默认生成 2 个自由行动的确定性 Bot，玩家 100% 自行 WASD 控制！
+            AddDeterministicBot();
+            AddDeterministicBot();
 
             SwitchPhase(GamePhase.Playing);
-            AppendLog(T("[单机闭环开局] 20 秒抢金币对局开始！WASD 控制角色抢金色硬币，1 挥手 / 2 热舞，结束后可观看确定性录像回放！", "[Solo Match Started] 20s Coin Rush! WASD to collect gold coins, 1 Wave / 2 Dance!"));
+            AppendLog(T("[单机闭环开局] 你的角色仅由 WASD 手动控制！[1] 摆手打招呼，[2] 交谈互动，Bot 会自主漫步抢金币，双端 StateHash 100% 一致！",
+                "[Solo Started] You control your character manually (WASD, [1] Wave, [2] Talk). Deterministic Bots roam freely with 100% StateHash MATCH!"));
+        }
+
+        private void AddDeterministicBot()
+        {
+            if (_sim == null) return;
+            if (_sim.Bots.Count >= 6)
+            {
+                AppendLog(T("[提示] 竞技场最多 6 个确定性 Bot。", "[Limit] Max 6 Bots in arena."));
+                return;
+            }
+
+            int bid = _nextBotEntityId++;
+            var meta = new PlayerMeta { PlayerId = bid, Nickname = BotNames[_sim.Bots.Count % BotNames.Length], Ready = true, IsBot = true };
+
+            if (_mode == RunMode.Solo)
+            {
+                _sim.EnsurePlayerSpawned(meta);
+                _soloSimB?.EnsurePlayerSpawned(meta);
+                AppendLog(T($"[+ Bot] 已添加确定性自由行动 Bot「{meta.Nickname}」(双端同步)", $"[+ Bot] Added deterministic Bot '{meta.Nickname}'"));
+            }
+            else if (_mode == RunMode.UnityHost)
+            {
+                _hostPendingJoins.Add(meta);
+                AppendLog(T($"[+ Bot] Host 已向下一确定性帧注入 Bot「{meta.Nickname}」", $"[+ Bot] Host injected Bot '{meta.Nickname}' into next frame"));
+            }
+            else
+            {
+                AppendLog(T("[提示] 联机模式下请由 Host 端或单机模式动态添加确定性 Bot，以保证全端哈希一致！", "[Tip] Add Bots in Solo or Unity Host mode to keep all clients deterministic!"));
+            }
+        }
+
+        private void RemoveDeterministicBot()
+        {
+            if (_sim == null || _sim.Bots.Count == 0) return;
+            if (_mode != RunMode.Solo)
+            {
+                AppendLog(T("[提示] 动态移除 Bot 仅在单机模式支持，避免联机中途破坏回放序列。", "[Tip] Removing Bots mid-match is available in Solo mode."));
+                return;
+            }
+            int bid = _sim.Bots[_sim.Bots.Count - 1].EntityId;
+            _sim.RemoveBot(bid);
+            _soloSimB?.RemoveBot(bid);
+            if (_visuals.TryGetValue(bid, out AvatarVisual v))
+            {
+                DestroyVisual(v);
+                _visuals.Remove(bid);
+            }
+            AppendLog(T($"[- Bot] 已移除 Bot #{bid}", $"[- Bot] Removed Bot #{bid}"));
         }
 
         private void StopSession()
         {
-            if (_transport != null)
-            {
-                try { _transport.StopClient(); } catch { }
-                try { _transport.StopServer(); } catch { }
-            }
+            if (_transport != null) { try { _transport.StopClient(); } catch { } try { _transport.StopServer(); } catch { } }
             if (_transportGo != null) { Destroy(_transportGo); _transportGo = null; _transport = null; }
             ClearVisuals();
-            _hostServer = null;
-            _sim = null;
-            _runner = null;
-            _soloSimB = null;
-            _soloRunnerB = null;
-            _connected = false;
-            _mode = RunMode.None;
+            _hostServer = null; _sim = null; _runner = null; _soloSimB = null; _soloRunnerB = null;
+            _connected = false; _mode = RunMode.None;
         }
 
         private void ClearVisuals()
         {
-            foreach (var kv in _visuals)
-            {
-                if (kv.Value.RootGo != null) Destroy(kv.Value.RootGo);
-                if (kv.Value.NameTag != null) Destroy(kv.Value.NameTag.gameObject);
-            }
+            foreach (var kv in _visuals) DestroyVisual(kv.Value);
             _visuals.Clear();
         }
 
-        #endregion
-
-        #region ==================== 内置 Host 服务端逻辑（与纯 C# 控制台服协议 100% 一致） ====================
-
-        private void SetupEmbeddedHostServer()
+        private static void DestroyVisual(AvatarVisual v)
         {
-            _hostConnToPlayer.Clear();
-            _hostRoster.Clear();
-            _hostPendingJoins.Clear();
-            _hostHistory.Clear();
-            _hostNextPid = 1;
-            _hostPhase = 0;
-            _hostTickAccum = 0f;
+            if (v == null) return;
+            if (v.Root != null) Destroy(v.Root);
+            if (v.NameTag != null) Destroy(v.NameTag.gameObject);
+            if (v.BubbleBg != null) Destroy(v.BubbleBg.gameObject);
         }
 
-        private void OnHostClientDisconnected(int connId)
+        #endregion
+
+        #region ==================== Host 内置服 & 客户端收包 ====================
+
+        private void OnHostDisconnected(int cid)
         {
-            if (_hostConnToPlayer.TryGetValue(connId, out int pid))
+            if (_hostConnToPid.TryGetValue(cid, out int pid))
             {
-                _hostConnToPlayer.Remove(connId);
+                _hostConnToPid.Remove(cid);
                 _hostRoster.Remove(pid);
-                if (_hostConnToPlayer.Count == 0) _hostPhase = 0;
-                BroadcastHostRoomState();
+                if (_hostConnToPid.Count == 0) _hostPhase = 0;
+                BroadcastHostRoom();
             }
         }
 
-        private void OnHostReceivePacket(int connId, Packet packet)
+        private void OnHostReceive(int cid, Packet p)
         {
-            string json = DecodePayload(packet);
-            if (packet.MsgId == MsgJoinReq)
+            string json = DecodePayload(p);
+            if (p.MsgId == MsgJoinReq)
             {
                 var req = JsonConvert.DeserializeObject<JoinReqDto>(json) ?? new JoinReqDto { Nickname = "Hero" };
                 int pid = _hostNextPid++;
-                _hostConnToPlayer[connId] = pid;
-                var meta = new PlayerMeta { PlayerId = pid, Nickname = string.IsNullOrWhiteSpace(req.Nickname) ? "Hero_" + pid : req.Nickname, Ready = false };
-                _hostRoster[pid] = meta;
-                if (_hostPhase == 1 && _hostServer != null)
-                {
-                    _hostServer.RegisterPlayer(pid);
-                    _hostPendingJoins.Add(meta);
-                }
+                _hostConnToPid[cid] = pid;
+                var m = new PlayerMeta { PlayerId = pid, Nickname = string.IsNullOrWhiteSpace(req.Nickname) ? "Hero_" + pid : req.Nickname, Ready = false, IsBot = false };
+                _hostRoster[pid] = m;
+                if (_hostPhase == 1 && _hostServer != null) { _hostServer.RegisterPlayer(pid); _hostPendingJoins.Add(m); }
 
-                SendToClient(connId, MsgWelcome, new WelcomeDto
+                SendToClient(cid, MsgWelcome, new WelcomeDto
                 {
-                    AssignedPlayerId = pid,
-                    RandomSeed = _matchSeed,
-                    TickRate = LogicTickRate,
-                    Phase = _hostPhase,
-                    MatchDurationFrames = DefaultMatchDurationFrames,
-                    Roster = new List<PlayerMeta>(_hostRoster.Values),
+                    AssignedPlayerId = pid, RandomSeed = _matchSeed, TickRate = LogicTickRate, Phase = _hostPhase,
+                    MatchDurationFrames = DefaultMatchFrames, Roster = new List<PlayerMeta>(_hostRoster.Values),
                     HistoryFrames = _hostPhase == 1 ? new List<FramePacketDto>(_hostHistory) : new List<FramePacketDto>()
                 });
-                BroadcastHostRoomState();
+                BroadcastHostRoom();
             }
-            else if (packet.MsgId == MsgReadyReq)
+            else if (p.MsgId == MsgReadyReq && _hostConnToPid.TryGetValue(cid, out int rpid) && _hostRoster.TryGetValue(rpid, out PlayerMeta rm))
             {
-                if (_hostConnToPlayer.TryGetValue(connId, out int pid) && _hostRoster.TryGetValue(pid, out PlayerMeta m))
-                {
-                    var req = JsonConvert.DeserializeObject<ReadyReqDto>(json);
-                    m.Ready = req != null ? req.Ready : !m.Ready;
-                    BroadcastHostRoomState();
-                }
+                var req = JsonConvert.DeserializeObject<ReadyReqDto>(json);
+                rm.Ready = req != null ? req.Ready : !rm.Ready;
+                BroadcastHostRoom();
             }
-            else if (packet.MsgId == MsgStartMatchReq && _hostPhase != 1 && _hostRoster.Count > 0)
+            else if (p.MsgId == MsgStartMatchReq && _hostPhase != 1 && _hostRoster.Count > 0)
             {
                 _matchSeed = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 _hostServer = new LockstepFrameServer(_matchSeed, LogicTickRate);
-                _hostServer.OnDesyncDetected += r =>
-                {
-                    BroadcastHost(MsgSyncStatus, new SyncStatusDto
-                    {
-                        FrameId = r.FrameId,
-                        Matched = false,
-                        OnlineCount = _hostConnToPlayer.Count,
-                        Detail = $"Frame #{r.FrameId}: P{r.PlayerA}={r.HashA:X16} vs P{r.PlayerB}={r.HashB:X16}"
-                    });
-                };
-                _hostHistory.Clear();
-                _hostPendingJoins.Clear();
-                foreach (var m in _hostRoster.Values)
-                {
-                    _hostServer.RegisterPlayer(m.PlayerId);
-                    _hostPendingJoins.Add(m);
-                }
+                _hostServer.OnDesyncDetected += r => BroadcastHost(MsgSyncStatus, new SyncStatusDto { FrameId = r.FrameId, Matched = false, OnlineCount = _hostConnToPid.Count, Detail = $"Frame #{r.FrameId}: P{r.PlayerA}!==P{r.PlayerB}" });
+                _hostHistory.Clear(); _hostPendingJoins.Clear();
+                foreach (var m in _hostRoster.Values) { _hostServer.RegisterPlayer(m.PlayerId); _hostPendingJoins.Add(m); }
+                // Host 开局默认带 2 个确定性 Bot！
+                _hostPendingJoins.Add(new PlayerMeta { PlayerId = 100, Nickname = BotNames[0], Ready = true, IsBot = true });
+                _hostPendingJoins.Add(new PlayerMeta { PlayerId = 101, Nickname = BotNames[1], Ready = true, IsBot = true });
+                _nextBotEntityId = 102;
                 _hostPhase = 1;
-                BroadcastHostRoomState();
+                BroadcastHostRoom();
             }
-            else if (packet.MsgId == MsgReturnLobbyReq)
+            else if (p.MsgId == MsgReturnLobbyReq)
             {
-                _hostPhase = 0;
-                _hostHistory.Clear();
+                _hostPhase = 0; _hostHistory.Clear();
                 foreach (var m in _hostRoster.Values) m.Ready = false;
-                BroadcastHostRoomState();
+                BroadcastHostRoom();
             }
-            else if (packet.MsgId == MsgInput && _hostPhase == 1 && _hostServer != null && _hostConnToPlayer.TryGetValue(connId, out int ipid))
+            else if (p.MsgId == MsgInput && _hostPhase == 1 && _hostServer != null && _hostConnToPid.TryGetValue(cid, out int ipid))
             {
                 var inp = JsonConvert.DeserializeObject<InputItemDto>(json);
-                if (inp != null)
-                {
-                    _hostServer.SubmitInput(new LockstepPlayerInput
-                    {
-                        PlayerId = ipid,
-                        MoveXRaw = inp.MoveXRaw,
-                        MoveZRaw = inp.MoveZRaw,
-                        ActionMask = inp.ActionButtons
-                    });
-                }
+                if (inp != null) _hostServer.SubmitInput(new LockstepPlayerInput { PlayerId = ipid, MoveXRaw = inp.MoveXRaw, MoveZRaw = inp.MoveZRaw, ActionMask = inp.ActionButtons });
             }
-            else if (packet.MsgId == MsgHashReport && _hostPhase == 1 && _hostServer != null && _hostConnToPlayer.TryGetValue(connId, out int hpid))
+            else if (p.MsgId == MsgHashReport && _hostPhase == 1 && _hostServer != null && _hostConnToPid.TryGetValue(cid, out int hpid))
             {
                 var rep = JsonConvert.DeserializeObject<HashReportDto>(json);
-                if (rep != null)
-                {
-                    _hostServer.ReportClientStateHash(rep.FrameId, hpid, rep.StateHash, out _);
-                }
+                if (rep != null) _hostServer.ReportClientStateHash(rep.FrameId, hpid, rep.StateHash, out _);
             }
         }
 
-        private void BroadcastHostRoomState()
+        private void BroadcastHostRoom() => BroadcastHost(MsgRoomState, new RoomStateDto { Phase = _hostPhase, RandomSeed = _matchSeed, MatchDurationFrames = DefaultMatchFrames, Roster = new List<PlayerMeta>(_hostRoster.Values) });
+
+        private void OnClientReceive(Packet p)
         {
-            BroadcastHost(MsgRoomState, new RoomStateDto
+            string json = DecodePayload(p);
+            if (p.MsgId == MsgWelcome)
             {
-                Phase = _hostPhase,
-                RandomSeed = _matchSeed,
-                MatchDurationFrames = DefaultMatchDurationFrames,
-                Roster = new List<PlayerMeta>(_hostRoster.Values)
-            });
-        }
-
-        #endregion
-
-        #region ==================== 客户端收包与闭环状态切换 ====================
-
-        private void OnClientConnected()
-        {
-            _connected = true;
-            SendToServer(MsgJoinReq, new JoinReqDto { Nickname = _nickname });
-        }
-
-        private void OnClientReceivePacket(Packet packet)
-        {
-            string json = DecodePayload(packet);
-            if (packet.MsgId == MsgWelcome)
-            {
-                var w = JsonConvert.DeserializeObject<WelcomeDto>(json);
-                if (w == null) return;
-                _localPlayerId = w.AssignedPlayerId;
-                _matchSeed = w.RandomSeed;
-                _matchDurationFrames = w.MatchDurationFrames > 0 ? w.MatchDurationFrames : DefaultMatchDurationFrames;
+                var w = JsonConvert.DeserializeObject<WelcomeDto>(json); if (w == null) return;
+                _localPlayerId = w.AssignedPlayerId; _matchSeed = w.RandomSeed; _matchDurationFrames = w.MatchDurationFrames > 0 ? w.MatchDurationFrames : DefaultMatchFrames;
                 _lobbyRoster = w.Roster ?? new List<PlayerMeta>();
-
                 if (w.Phase == 1)
                 {
-                    BeginClientMatchSimulation(_matchSeed);
+                    BeginClientSim(_matchSeed);
                     for (int i = 0; i < w.HistoryFrames.Count; i++) ApplyFrameDto(w.HistoryFrames[i]);
                     SwitchPhase(GamePhase.Playing);
-                    AppendLog(T($"[晚加入追帧完成] 本机 P{_localPlayerId} 已快进重放 {w.HistoryFrames.Count} 帧！", $"[Late-Join Catch-Up] P{_localPlayerId} replayed {w.HistoryFrames.Count} frames!"));
+                    AppendLog(T($"[晚加入追帧完成] 本机 P{_localPlayerId} 已快进 {w.HistoryFrames.Count} 帧！", $"[Catch-Up] Replayed {w.HistoryFrames.Count} frames!"));
                 }
-                else
-                {
-                    SwitchPhase(GamePhase.Lobby);
-                    AppendLog(T($"[进入房间大厅] 本机分配为 P{_localPlayerId} ({_nickname})，请点击准备后开始对局！", $"[Joined Lobby] Assigned P{_localPlayerId} ({_nickname}). Ready up & start!"));
-                }
+                else SwitchPhase(GamePhase.Lobby);
                 UpdateLobbyText();
             }
-            else if (packet.MsgId == MsgRoomState)
+            else if (p.MsgId == MsgRoomState)
             {
-                var st = JsonConvert.DeserializeObject<RoomStateDto>(json);
-                if (st == null) return;
+                var st = JsonConvert.DeserializeObject<RoomStateDto>(json); if (st == null) return;
                 _lobbyRoster = st.Roster ?? new List<PlayerMeta>();
-                _matchDurationFrames = st.MatchDurationFrames > 0 ? st.MatchDurationFrames : DefaultMatchDurationFrames;
-
+                _matchDurationFrames = st.MatchDurationFrames > 0 ? st.MatchDurationFrames : DefaultMatchFrames;
                 if (st.Phase == 1 && _phase != GamePhase.Playing)
                 {
-                    _matchSeed = st.RandomSeed;
-                    BeginClientMatchSimulation(_matchSeed);
-                    SwitchPhase(GamePhase.Playing);
-                    AppendLog(T("[开局] 收到服务端开局指令，20 秒抢金币对局开始！", "[Match Start] 20s deterministic coin rush started!"));
+                    _matchSeed = st.RandomSeed; BeginClientSim(_matchSeed); SwitchPhase(GamePhase.Playing);
                 }
                 else if (st.Phase == 0 && _phase != GamePhase.Lobby)
                 {
-                    _localReady = false;
-                    ClearVisuals();
-                    SwitchPhase(GamePhase.Lobby);
+                    _localReady = false; ClearVisuals(); SwitchPhase(GamePhase.Lobby);
                 }
                 UpdateLobbyText();
             }
-            else if (packet.MsgId == MsgFrame && _phase == GamePhase.Playing)
+            else if (p.MsgId == MsgFrame && _phase == GamePhase.Playing)
             {
-                var dto = JsonConvert.DeserializeObject<FramePacketDto>(json);
-                if (dto == null) return;
+                var dto = JsonConvert.DeserializeObject<FramePacketDto>(json); if (dto == null) return;
                 ApplyFrameDto(dto);
-
-                if (dto.FrameId % 20 == 0)
-                {
-                    SendToServer(MsgHashReport, new HashReportDto
-                    {
-                        FrameId = dto.FrameId,
-                        PlayerId = _localPlayerId,
-                        StateHash = _runner.LastStateHash
-                    });
-                }
+                if (dto.FrameId % 20 == 0) SendToServer(MsgHashReport, new HashReportDto { FrameId = dto.FrameId, PlayerId = _localPlayerId, StateHash = _runner.LastStateHash });
             }
-            else if (packet.MsgId == MsgSyncStatus)
+            else if (p.MsgId == MsgSyncStatus)
             {
                 var st = JsonConvert.DeserializeObject<SyncStatusDto>(json);
-                if (st != null && !st.Matched)
-                {
-                    _desyncDetected = true;
-                    _desyncDetail = st.Detail;
-                    AppendLog(T($"[服务端不同步广播] {st.Detail}", $"[Server DESYNC] {st.Detail}"));
-                }
+                if (st != null && !st.Matched) { _desyncDetected = true; _desyncDetail = st.Detail; AppendLog(T($"[不同步告警] {st.Detail}", $"[DESYNC] {st.Detail}")); }
             }
-            else if (packet.MsgId == MsgMatchResult)
+            else if (p.MsgId == MsgMatchResult)
             {
                 var res = JsonConvert.DeserializeObject<MatchResultDto>(json);
                 EnterSettlement(res != null ? res.Summary : string.Empty);
             }
         }
 
-        private void BeginClientMatchSimulation(ulong seed)
+        private void BeginClientSim(ulong seed)
         {
-            ClearVisuals();
-            _recordedMatchFrames.Clear();
-            _desyncDetected = false;
-            _desyncDetail = string.Empty;
+            ClearVisuals(); _recordedFrames.Clear(); _desyncDetected = false;
             _sim = new CoinArenaSimulation(seed);
             _runner = new LockstepSimulationRunner(_sim, LogicTickRate);
         }
@@ -686,83 +669,66 @@ namespace StellarNet.Lite.Samples.LockstepDemo
         private void ApplyFrameDto(FramePacketDto dto)
         {
             if (_sim == null || _runner == null) return;
-            _recordedMatchFrames.Add(dto);
+            _recordedFrames.Add(dto);
             _sim.ApplyJoinedPlayers(dto.JoinedPlayers);
-
             var fd = new LockstepFrameData { FrameId = dto.FrameId };
-            for (int i = 0; i < dto.Inputs.Count; i++)
-            {
-                InputItemDto it = dto.Inputs[i];
-                fd.Inputs.Add(new LockstepPlayerInput
-                {
-                    PlayerId = it.PlayerId,
-                    MoveXRaw = it.MoveXRaw,
-                    MoveZRaw = it.MoveZRaw,
-                    ActionMask = it.ActionButtons
-                });
-            }
-
+            for (int i = 0; i < dto.Inputs.Count; i++) fd.Inputs.Add(new LockstepPlayerInput { PlayerId = dto.Inputs[i].PlayerId, MoveXRaw = dto.Inputs[i].MoveXRaw, MoveZRaw = dto.Inputs[i].MoveZRaw, ActionMask = dto.Inputs[i].ActionButtons });
             _runner.EnqueueFrame(fd);
             _runner.PumpAvailableFrames(maxFramesOverride: 32);
         }
 
-        private void EnterSettlement(string serverNote)
+        private void EnterSettlement(string note)
         {
             var sb = new StringBuilder();
-            sb.AppendLine(T("=== 本局抢金币帧同步结算 ===", "=== Lockstep Match Settlement ==="));
-            if (!string.IsNullOrEmpty(serverNote)) sb.AppendLine(serverNote);
+            sb.AppendLine(T("本局 3D 定点数帧同步结算", "Lockstep Match Settlement"));
+            if (!string.IsNullOrEmpty(note)) sb.AppendLine(note);
             sb.AppendLine();
-
-            int bestScore = -1;
-            string winner = "-";
+            int best = -1; string mvp = "-";
             if (_sim != null)
             {
                 foreach (var kv in _sim.Scores)
                 {
-                    string pname = _sim.Roster.TryGetValue(kv.Key, out PlayerMeta m) ? m.Nickname : "P" + kv.Key;
-                    sb.AppendLine($"  P{kv.Key} · {pname,-14} : {kv.Value} pts");
-                    if (kv.Value > bestScore) { bestScore = kv.Value; winner = pname; }
+                    string name = _sim.Roster.TryGetValue(kv.Key, out PlayerMeta m) ? m.Nickname : "P" + kv.Key;
+                    sb.AppendLine($"  {(kv.Key == _localPlayerId ? "★ " : "  ")}{name,-16}  {kv.Value} pts");
+                    if (kv.Value > best) { best = kv.Value; mvp = name; }
                 }
             }
-
             sb.AppendLine();
-            sb.AppendLine(T($"冠军 MVP: {winner} ({bestScore} 分)  |  已录制帧数: {_recordedMatchFrames.Count} 帧", $"MVP Winner: {winner} ({bestScore} pts)  |  Recorded: {_recordedMatchFrames.Count} frames"));
-            sb.AppendLine(T("提示：可点击下方「观看确定性录像回放」，零网络流量 100% 复现整局 3D 走位与抢金币过程！", "Tip: Click 'Watch Deterministic Replay' to re-simulate all recorded frames with 0 network traffic!"));
-            _settlementSummary = sb.ToString();
-            if (_settlementText != null) _settlementText.text = _settlementSummary;
+            sb.AppendLine(T($"冠军 MVP: {mvp} ({best} 分)  |  录制帧数: {_recordedFrames.Count}", $"MVP: {mvp} ({best} pts)  |  Frames: {_recordedFrames.Count}"));
+            if (_settlementText != null) _settlementText.text = sb.ToString();
             SwitchPhase(GamePhase.Settled);
         }
 
-        private void StartDeterministicReplay()
+        private void StartReplay()
         {
-            if (_recordedMatchFrames.Count == 0) return;
+            if (_recordedFrames.Count == 0) return;
             ClearVisuals();
             _sim = new CoinArenaSimulation(_matchSeed);
             if (_mode == RunMode.Solo)
             {
-                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 1, Nickname = _nickname + " (A)" });
-                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 2, Nickname = "AI_Rival (B)" });
+                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 1, Nickname = _nickname, IsBot = false });
+                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 100, Nickname = BotNames[0], IsBot = true });
+                _sim.EnsurePlayerSpawned(new PlayerMeta { PlayerId = 101, Nickname = BotNames[1], IsBot = true });
             }
             _runner = new LockstepSimulationRunner(_sim, LogicTickRate);
-            _replayCursor = 0;
-            _replayAccum = 0f;
+            _replayCursor = 0; _replayAccum = 0f;
             SwitchPhase(GamePhase.Replaying);
-            AppendLog(T($"[录像回放] 开始本地确定性重放 {_recordedMatchFrames.Count} 帧 (Seed={_matchSeed})...", $"[Replay] Re-simulating {_recordedMatchFrames.Count} frames locally..."));
+            AppendLog(T($"[确定性录像回放] 零网络流量重放 {_recordedFrames.Count} 帧...", $"[Replay] Playing {_recordedFrames.Count} recorded frames locally..."));
         }
 
         #endregion
 
-        #region ==================== 主循环 Update ====================
+        #region ==================== Update & 3D 视觉同步 (严格人工控制 + 精确动画) ====================
 
         private void Update()
         {
-            if (_transport is IServerTransportPump pump && _mode == RunMode.Host) pump.PumpServer();
+            if (_transport is IServerTransportPump pump && _mode == RunMode.UnityHost) pump.PumpServer();
 
             if (Input.GetKeyDown(KeyCode.Alpha1)) _pendingAction = 1;
             if (Input.GetKeyDown(KeyCode.Alpha2)) _pendingAction = 2;
 
-            // Host 模式服务端 20Hz 封帧
-            if (_mode == RunMode.Host && _hostPhase == 1 && _hostServer != null)
+            // Host 20Hz 封帧
+            if (_mode == RunMode.UnityHost && _hostPhase == 1 && _hostServer != null)
             {
                 _hostTickAccum += Time.deltaTime;
                 while (_hostTickAccum >= FixedStepSec)
@@ -771,36 +737,22 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     LockstepFrameData f = _hostServer.SealNextFrame();
                     var dto = new FramePacketDto { FrameId = f.FrameId };
                     if (_hostPendingJoins.Count > 0) { dto.JoinedPlayers.AddRange(_hostPendingJoins); _hostPendingJoins.Clear(); }
-                    for (int i = 0; i < f.Inputs.Count; i++)
-                    {
-                        dto.Inputs.Add(new InputItemDto
-                        {
-                            PlayerId = f.Inputs[i].PlayerId,
-                            MoveXRaw = f.Inputs[i].MoveXRaw,
-                            MoveZRaw = f.Inputs[i].MoveZRaw,
-                            ActionButtons = f.Inputs[i].ActionMask
-                        });
-                    }
+                    for (int i = 0; i < f.Inputs.Count; i++) dto.Inputs.Add(new InputItemDto { PlayerId = f.Inputs[i].PlayerId, MoveXRaw = f.Inputs[i].MoveXRaw, MoveZRaw = f.Inputs[i].MoveZRaw, ActionButtons = f.Inputs[i].ActionMask });
                     _hostHistory.Add(dto);
                     BroadcastHost(MsgFrame, dto);
-
-                    if (f.FrameId >= DefaultMatchDurationFrames)
+                    if (f.FrameId >= DefaultMatchFrames)
                     {
                         _hostPhase = 2;
                         foreach (var m in _hostRoster.Values) m.Ready = false;
-                        BroadcastHostRoomState();
-                        BroadcastHost(MsgMatchResult, new MatchResultDto
-                        {
-                            TotalFrames = _hostHistory.Count,
-                            Summary = T("Host 房间对局结束！", "Host match finished!")
-                        });
+                        BroadcastHostRoom();
+                        BroadcastHost(MsgMatchResult, new MatchResultDto { TotalFrames = _hostHistory.Count, Summary = T("Host 房间对局完成！", "Host match complete!") });
                         break;
                     }
                 }
             }
 
-            // 联机客户端输入上报
-            if ((_mode == RunMode.ClientToConsole || _mode == RunMode.Host) && _phase == GamePhase.Playing && _connected)
+            // 联机客户端上报（玩家 100% 手动输入！）
+            if ((_mode == RunMode.ConsoleServer || _mode == RunMode.UnityHost) && _phase == GamePhase.Playing && _connected)
             {
                 _inputSendAccum += Time.deltaTime;
                 if (_inputSendAccum >= FixedStepSec)
@@ -808,61 +760,28 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     _inputSendAccum -= FixedStepSec;
                     int h = Mathf.RoundToInt(Input.GetAxisRaw("Horizontal"));
                     int v = Mathf.RoundToInt(Input.GetAxisRaw("Vertical"));
-                    uint act = _pendingAction;
-                    _pendingAction = 0;
-                    SendToServer(MsgInput, new InputItemDto
-                    {
-                        PlayerId = _localPlayerId,
-                        MoveXRaw = Fix64.FromInt(h).RawValue,
-                        MoveZRaw = Fix64.FromInt(v).RawValue,
-                        ActionButtons = act
-                    });
+                    uint act = _pendingAction; _pendingAction = 0;
+                    SendToServer(MsgInput, new InputItemDto { PlayerId = _localPlayerId, MoveXRaw = Fix64.FromInt(h).RawValue, MoveZRaw = Fix64.FromInt(v).RawValue, ActionButtons = act });
                 }
             }
 
-            // Solo 模式本地双端步进
+            // Solo 模式（玩家 100% 手动输入，Bot 确定性自主漫步！）
             if (_mode == RunMode.Solo && _phase == GamePhase.Playing && _hostServer != null)
             {
-                int h = Mathf.RoundToInt(Input.GetAxisRaw("Horizontal"));
-                int v = Mathf.RoundToInt(Input.GetAxisRaw("Vertical"));
-                if (h != 0 || v != 0) _soloAutoPilot = false;
-
                 _soloAccum += Time.deltaTime;
                 while (_soloAccum >= FixedStepSec)
                 {
                     _soloAccum -= FixedStepSec;
-                    int mh = h, mv = v;
-                    if (_soloAutoPilot)
-                    {
-                        // 自动朝金币方向跑
-                        LockstepBody p1 = _sim.World.GetBody(1);
-                        if (p1 != null)
-                        {
-                            mh = _sim.CoinPosition.X > p1.Position.X ? 1 : (_sim.CoinPosition.X < p1.Position.X ? -1 : 0);
-                            mv = _sim.CoinPosition.Z > p1.Position.Z ? 1 : (_sim.CoinPosition.Z < p1.Position.Z ? -1 : 0);
-                        }
-                    }
+                    int h = Mathf.RoundToInt(Input.GetAxisRaw("Horizontal"));
+                    int v = Mathf.RoundToInt(Input.GetAxisRaw("Vertical"));
+                    uint act = _pendingAction; _pendingAction = 0;
 
-                    int b2h = 0, b2v = 0;
-                    LockstepBody p2 = _sim.World.GetBody(2);
-                    if (p2 != null)
-                    {
-                        b2h = _sim.CoinPosition.X > p2.Position.X ? 1 : -1;
-                        b2v = _sim.CoinPosition.Z > p2.Position.Z ? 1 : -1;
-                    }
-
-                    uint act = _pendingAction;
-                    _pendingAction = 0;
-                    _hostServer.SubmitInput(new LockstepPlayerInput { PlayerId = 1, MoveXRaw = Fix64.FromInt(mh).RawValue, MoveZRaw = Fix64.FromInt(mv).RawValue, ActionMask = act });
-                    _hostServer.SubmitInput(new LockstepPlayerInput { PlayerId = 2, MoveXRaw = Fix64.FromInt(b2h).RawValue, MoveZRaw = Fix64.FromInt(b2v).RawValue, ActionMask = 0 });
-
+                    _hostServer.SubmitInput(new LockstepPlayerInput { PlayerId = 1, MoveXRaw = Fix64.FromInt(h).RawValue, MoveZRaw = Fix64.FromInt(v).RawValue, ActionMask = act });
                     LockstepFrameData f = _hostServer.SealNextFrame();
-                    var recDto = new FramePacketDto { FrameId = f.FrameId };
-                    for (int i = 0; i < f.Inputs.Count; i++)
-                    {
-                        recDto.Inputs.Add(new InputItemDto { PlayerId = f.Inputs[i].PlayerId, MoveXRaw = f.Inputs[i].MoveXRaw, MoveZRaw = f.Inputs[i].MoveZRaw, ActionButtons = f.Inputs[i].ActionMask });
-                    }
-                    _recordedMatchFrames.Add(recDto);
+
+                    var rec = new FramePacketDto { FrameId = f.FrameId };
+                    for (int i = 0; i < f.Inputs.Count; i++) rec.Inputs.Add(new InputItemDto { PlayerId = f.Inputs[i].PlayerId, MoveXRaw = f.Inputs[i].MoveXRaw, MoveZRaw = f.Inputs[i].MoveZRaw, ActionButtons = f.Inputs[i].ActionMask });
+                    _recordedFrames.Add(rec);
 
                     _runner.EnqueueFrame(f);
                     _soloRunnerB.EnqueueFrame(f);
@@ -874,45 +793,30 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                         _hostServer.ReportClientStateHash(f.FrameId, 1, _runner.LastStateHash, out _);
                         _hostServer.ReportClientStateHash(f.FrameId, 2, _soloRunnerB.LastStateHash, out _);
                     }
-
                     if (f.FrameId >= _matchDurationFrames)
                     {
-                        EnterSettlement(T("单机双端确定性校验全程 MATCH！", "Solo dual-client StateHash matched 100%!"));
+                        EnterSettlement(T("单机双端全程 StateHash 100% MATCH！", "Dual-client StateHash matched 100%!"));
                         break;
                     }
                 }
             }
 
-            // 本地确定性录像回放步进
+            // 录像回放
             if (_phase == GamePhase.Replaying && _sim != null && _runner != null)
             {
                 _replayAccum += Time.deltaTime;
                 while (_replayAccum >= FixedStepSec)
                 {
                     _replayAccum -= FixedStepSec;
-                    if (_replayCursor < _recordedMatchFrames.Count)
+                    if (_replayCursor < _recordedFrames.Count)
                     {
-                        FramePacketDto dto = _recordedMatchFrames[_replayCursor++];
+                        FramePacketDto dto = _recordedFrames[_replayCursor++];
                         _sim.ApplyJoinedPlayers(dto.JoinedPlayers);
                         var fd = new LockstepFrameData { FrameId = dto.FrameId };
-                        for (int i = 0; i < dto.Inputs.Count; i++)
-                        {
-                            fd.Inputs.Add(new LockstepPlayerInput
-                            {
-                                PlayerId = dto.Inputs[i].PlayerId,
-                                MoveXRaw = dto.Inputs[i].MoveXRaw,
-                                MoveZRaw = dto.Inputs[i].MoveZRaw,
-                                ActionMask = dto.Inputs[i].ActionButtons
-                            });
-                        }
-                        _runner.EnqueueFrame(fd);
-                        _runner.PumpAvailableFrames();
+                        for (int i = 0; i < dto.Inputs.Count; i++) fd.Inputs.Add(new LockstepPlayerInput { PlayerId = dto.Inputs[i].PlayerId, MoveXRaw = dto.Inputs[i].MoveXRaw, MoveZRaw = dto.Inputs[i].MoveZRaw, ActionMask = dto.Inputs[i].ActionButtons });
+                        _runner.EnqueueFrame(fd); _runner.PumpAvailableFrames();
                     }
-                    else
-                    {
-                        SwitchPhase(GamePhase.Settled);
-                        break;
-                    }
+                    else { SwitchPhase(GamePhase.Settled); break; }
                 }
             }
 
@@ -923,130 +827,104 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             }
         }
 
-        #endregion
-
-        #region ==================== 3D 场景与角色视觉 ====================
-
-        private void Build3DArena()
-        {
-            _mainCam = Camera.main;
-            if (_mainCam == null)
-            {
-                var camGo = new GameObject("Main Camera");
-                camGo.tag = "MainCamera";
-                _mainCam = camGo.AddComponent<Camera>();
-            }
-            _mainCam.clearFlags = CameraClearFlags.SolidColor;
-            _mainCam.backgroundColor = new Color(0.07f, 0.10f, 0.15f);
-            _mainCam.transform.position = new Vector3(0f, 11.5f, -12.5f);
-            _mainCam.transform.rotation = Quaternion.Euler(42f, 0f, 0f);
-
-#if UNITY_2023_1_OR_NEWER
-            Light existingLight = FindFirstObjectByType<Light>();
-#else
-            Light existingLight = FindObjectOfType<Light>();
-#endif
-            if (existingLight == null)
-            {
-                var lgo = new GameObject("Directional Light");
-                var l = lgo.AddComponent<Light>();
-                l.type = LightType.Directional;
-                l.intensity = 1.15f;
-                lgo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-            }
-
-            _arenaRoot = new GameObject("Lockstep3DArenaStage");
-            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            floor.name = "ArenaFloor";
-            floor.transform.SetParent(_arenaRoot.transform);
-            floor.transform.position = new Vector3(0f, -0.25f, 0f);
-            floor.transform.localScale = new Vector3(17.5f, 0.5f, 11.5f);
-            floor.GetComponent<Renderer>().material = CreateSafeMaterial(new Color(0.15f, 0.19f, 0.26f));
-
-            // 金色抢夺目标硬币
-            var coin = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            coin.name = "DeterministicGoldCoin";
-            Destroy(coin.GetComponent<Collider>());
-            coin.transform.SetParent(_arenaRoot.transform);
-            coin.transform.localScale = new Vector3(0.95f, 0.12f, 0.95f);
-            coin.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
-            coin.GetComponent<Renderer>().material = CreateSafeMaterial(new Color(0.98f, 0.80f, 0.16f));
-            _coinVisual = coin.transform;
-        }
-
         private void Sync3DVisuals()
         {
             if (_sim == null) return;
-
             if (_coinVisual != null)
             {
-                _coinVisual.position = new Vector3(_sim.CoinPosition.X.ToFloat(), 0.75f + Mathf.Sin(Time.time * 4f) * 0.15f, _sim.CoinPosition.Z.ToFloat());
-                _coinVisual.Rotate(Vector3.up, 120f * Time.deltaTime, Space.World);
+                _coinVisual.position = new Vector3(_sim.CoinPos.X.ToFloat(), 0.78f + Mathf.Sin(Time.time * 4f) * 0.14f, _sim.CoinPos.Z.ToFloat());
+                _coinVisual.Rotate(Vector3.up, 130f * Time.deltaTime, Space.World);
             }
 
             IReadOnlyList<LockstepBody> bodies = _sim.World.Bodies;
             for (int i = 0; i < bodies.Count; i++)
             {
                 LockstepBody b = bodies[i];
-                if (!_visuals.TryGetValue(b.EntityId, out PlayerVisualState vis))
+                if (!_visuals.TryGetValue(b.EntityId, out AvatarVisual v))
                 {
                     _sim.Roster.TryGetValue(b.EntityId, out PlayerMeta meta);
-                    vis = SpawnAvatar(b.EntityId, meta);
-                    _visuals[b.EntityId] = vis;
+                    v = SpawnVisual(b.EntityId, meta);
+                    _visuals[b.EntityId] = v;
                 }
 
-                Vector3 pos = new Vector3(b.Position.X.ToFloat(), 0f, b.Position.Z.ToFloat());
-                vis.RootGo.transform.position = Vector3.Lerp(vis.RootGo.transform.position, pos, Mathf.Clamp01(Time.deltaTime * 18f));
+                Vector3 target = new Vector3(b.Position.X.ToFloat(), 0f, b.Position.Z.ToFloat());
+                v.Root.transform.position = Vector3.Lerp(v.Root.transform.position, target, Mathf.Clamp01(Time.deltaTime * 18f));
 
                 Vector3 vel = new Vector3(b.Velocity.X.ToFloat(), 0f, b.Velocity.Z.ToFloat());
                 bool moving = vel.sqrMagnitude > 0.05f;
                 if (moving)
                 {
-                    vis.RootGo.transform.rotation = Quaternion.Slerp(vis.RootGo.transform.rotation, Quaternion.LookRotation(vel.normalized, Vector3.up), Mathf.Clamp01(Time.deltaTime * 15f));
+                    v.Root.transform.rotation = Quaternion.Slerp(v.Root.transform.rotation, Quaternion.LookRotation(vel.normalized, Vector3.up), Mathf.Clamp01(Time.deltaTime * 15f));
                 }
 
                 uint act = 0;
-                _sim.LastActionButtons.TryGetValue(b.EntityId, out act);
-                if (vis.Animator != null)
+                _sim.LastActions.TryGetValue(b.EntityId, out act);
+                if (act == 1u)
                 {
-                    if (act == 1u) { PlayAnim(vis, "Wave", AnimWave); vis.ActionLockUntil = Time.time + 2.0f; }
-                    else if (act == 2u) { PlayAnim(vis, "Dance", AnimDance); vis.ActionLockUntil = Time.time + 2.8f; }
-                    else if (moving) { vis.ActionLockUntil = 0f; PlayAnim(vis, "Walk", AnimWalk); }
-                    else if (Time.time >= vis.ActionLockUntil) { PlayAnim(vis, "Idle", AnimIdle); }
+                    v.EmoteLockUntil = Time.time + 2.1f;
+                    v.LastAnim = 255;
+                    PlayVisualAnim(v, 2);
+                    ShowVisualBubble(v, T("👋 你好!", "👋 Hi!"), 2.0f);
+                }
+                else if (act == 2u)
+                {
+                    v.EmoteLockUntil = Time.time + 2.8f;
+                    v.LastAnim = 255;
+                    PlayVisualAnim(v, 3);
+                    ShowVisualBubble(v, T("💬 互动!", "💬 Hey!"), 2.4f);
+                }
+                else if (moving)
+                {
+                    v.EmoteLockUntil = 0f;
+                    PlayVisualAnim(v, 1);
+                }
+                else if (Time.time >= v.EmoteLockUntil)
+                {
+                    PlayVisualAnim(v, 0);
                 }
 
-                if (vis.NameTag != null && _mainCam != null)
+                // 头顶名牌 + 气泡
+                if (_cam != null)
                 {
                     int score = _sim.Scores.TryGetValue(b.EntityId, out int sc) ? sc : 0;
                     string baseName = _sim.Roster.TryGetValue(b.EntityId, out PlayerMeta m) ? m.Nickname : "P" + b.EntityId;
-                    vis.NameTag.text = $"P{b.EntityId}·{baseName} [{score}]";
-                    Vector3 sp = _mainCam.WorldToScreenPoint(vis.RootGo.transform.position + new Vector3(0f, 2.2f, 0f));
-                    vis.NameTag.gameObject.SetActive(sp.z > 0.1f);
-                    if (sp.z > 0.1f) vis.NameTag.rectTransform.position = sp;
+                    v.NameTag.text = $"{(b.EntityId == _localPlayerId ? "★ " : "")}{baseName} [{score}]";
+                    Vector3 sp = _cam.WorldToScreenPoint(v.Root.transform.position + new Vector3(0f, 2.25f, 0f));
+                    bool vis = sp.z > 0.1f;
+                    v.NameTag.gameObject.SetActive(vis);
+                    if (vis) v.NameTag.rectTransform.position = sp;
+                    bool showBub = vis && Time.time < v.BubbleHideAt;
+                    v.BubbleBg.gameObject.SetActive(showBub);
+                    if (showBub) v.BubbleBg.rectTransform.position = sp + new Vector3(0f, 26f, 0f);
                 }
             }
         }
 
-        private PlayerVisualState SpawnAvatar(int playerId, PlayerMeta meta)
+        private AvatarVisual SpawnVisual(int id, PlayerMeta meta)
         {
-            var root = new GameObject($"LockstepAvatar_{playerId}");
+            var root = new GameObject($"LockstepAvatar_{id}");
             root.transform.SetParent(_arenaRoot.transform);
-            Color c = Palette[(playerId - 1) % Palette.Length];
+            Color c = Palette[Math.Abs(id - 1) % Palette.Length];
 
             var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             Destroy(ring.GetComponent<Collider>());
             ring.transform.SetParent(root.transform, false);
             ring.transform.localPosition = new Vector3(0f, 0.03f, 0f);
-            ring.transform.localScale = new Vector3(1.2f, 0.02f, 1.2f);
+            ring.transform.localScale = new Vector3(1.15f, 0.02f, 1.15f);
             ring.GetComponent<Renderer>().material = CreateSafeMaterial(c);
 
             Animator anim = null;
-            if (humanModelPrefab != null)
+            if (characterModelPrefab != null)
             {
-                GameObject m = Instantiate(humanModelPrefab, root.transform);
-                m.transform.localPosition = Vector3.zero;
+                GameObject m = Instantiate(characterModelPrefab, root.transform);
                 anim = m.GetComponentInChildren<Animator>() ?? m.AddComponent<Animator>();
-                if (socialAnimatorController != null) anim.runtimeAnimatorController = socialAnimatorController;
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                if (socialAnimatorController != null)
+                {
+                    anim.runtimeAnimatorController = socialAnimatorController;
+                    anim.CrossFade(AnimIdle, 0.05f, 0, 0f);
+                }
             }
             else
             {
@@ -1056,30 +934,76 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                 cap.GetComponent<Renderer>().material = CreateSafeMaterial(c);
             }
 
-            Text tag = CreateText(_nameTagContainer, meta != null ? meta.Nickname : "P" + playerId, 14, c, TextAnchor.MiddleCenter, FontStyle.Bold);
-            tag.rectTransform.sizeDelta = new Vector2(240f, 26f);
+            Text tag = CreateText(_tagsRoot, meta != null ? meta.Nickname : "P" + id, 13, id == _localPlayerId ? new Color(0.45f, 1f, 0.72f) : Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+            tag.rectTransform.sizeDelta = new Vector2(220f, 24f);
+            tag.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.85f);
 
-            return new PlayerVisualState { PlayerId = playerId, RootGo = root, Animator = anim, NameTag = tag };
+            RectTransform bub = CreateRoundedPanel(_tagsRoot, "Bub", new Color(0.08f, 0.12f, 0.20f, 0.90f));
+            bub.sizeDelta = new Vector2(110f, 26f);
+            Text btxt = CreateText(bub, "", 12, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+            Stretch(btxt.rectTransform, 4f, 4f, 2f, 2f);
+            bub.gameObject.SetActive(false);
+
+            return new AvatarVisual { PlayerId = id, Root = root, Animator = anim, NameTag = tag, BubbleText = btxt, BubbleBg = bub.GetComponent<Image>() };
         }
 
-        private static void PlayAnim(PlayerVisualState v, string name, int hash)
+        private static void PlayVisualAnim(AvatarVisual v, byte state)
         {
-            if (v.Animator == null || v.CurrentAnim == name) return;
-            v.CurrentAnim = name;
-            v.Animator.CrossFade(hash, 0.12f);
+            if (v.Animator == null || v.LastAnim == state) return;
+            v.LastAnim = state;
+            int hash = state == 1 ? AnimWalk : (state == 2 ? AnimWave : (state == 3 ? AnimDance : AnimIdle));
+            v.Animator.CrossFade(hash, 0.12f, 0, 0f);
         }
 
-        private static Material CreateSafeMaterial(Color color)
+        private static void ShowVisualBubble(AvatarVisual v, string txt, float dur)
         {
-            Shader s = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
-            var m = new Material(s);
-            m.color = color;
-            return m;
+            v.BubbleText.text = txt; v.BubbleHideAt = Time.time + dur; v.BubbleBg.gameObject.SetActive(true);
         }
 
         #endregion
 
-        #region ==================== 零 TMP UI 构建 (启动 -> 大厅 -> 局内 -> 结算) ====================
+        #region ==================== 3D 竞技场与现代圆角 UI ====================
+
+        private void Build3DArena()
+        {
+            _cam = Camera.main;
+            if (_cam == null) { var g = new GameObject("Main Camera"); g.tag = "MainCamera"; _cam = g.AddComponent<Camera>(); }
+            _cam.clearFlags = CameraClearFlags.SolidColor;
+            _cam.backgroundColor = new Color(0.08f, 0.11f, 0.18f);
+            _cam.transform.position = new Vector3(0f, 11.2f, -12.2f);
+            _cam.transform.rotation = Quaternion.Euler(42f, 0f, 0f);
+
+#if UNITY_2023_1_OR_NEWER
+            Light l = FindFirstObjectByType<Light>();
+#else
+            Light l = FindObjectOfType<Light>();
+#endif
+            if (l == null)
+            {
+                var lgo = new GameObject("Directional Light");
+                var dl = lgo.AddComponent<Light>(); dl.type = LightType.Directional; dl.intensity = 1.25f;
+                lgo.transform.rotation = Quaternion.Euler(48f, -32f, 0f);
+            }
+
+            _arenaRoot = new GameObject("Lockstep3DArenaStage");
+            CreateBox(_arenaRoot.transform, "Floor", new Vector3(0f, -0.25f, 0f), new Vector3(17.5f, 0.5f, 11.5f), new Color(0.16f, 0.20f, 0.28f));
+            CreateBox(_arenaRoot.transform, "RingFloor", new Vector3(0f, 0.01f, 0f), new Vector3(14f, 0.02f, 8f), new Color(0.20f, 0.25f, 0.34f));
+
+            Color wall = new Color(0.26f, 0.33f, 0.44f);
+            CreateBox(_arenaRoot.transform, "WallN", new Vector3(0f, 0.3f, 5.75f), new Vector3(17.6f, 0.6f, 0.3f), wall);
+            CreateBox(_arenaRoot.transform, "WallS", new Vector3(0f, 0.3f, -5.75f), new Vector3(17.6f, 0.6f, 0.3f), wall);
+            CreateBox(_arenaRoot.transform, "WallW", new Vector3(-8.75f, 0.3f, 0f), new Vector3(0.3f, 0.6f, 11.6f), wall);
+            CreateBox(_arenaRoot.transform, "WallE", new Vector3(8.75f, 0.3f, 0f), new Vector3(0.3f, 0.6f, 11.6f), wall);
+
+            var coin = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            coin.name = "DeterministicGoldCoin";
+            Destroy(coin.GetComponent<Collider>());
+            coin.transform.SetParent(_arenaRoot.transform);
+            coin.transform.localScale = new Vector3(0.95f, 0.14f, 0.95f);
+            coin.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            coin.GetComponent<Renderer>().material = CreateSafeMaterial(new Color(1f, 0.80f, 0.15f));
+            _coinVisual = coin.transform;
+        }
 
         private void BuildUi()
         {
@@ -1088,27 +1012,22 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 #else
             EventSystem es = FindObjectOfType<EventSystem>();
 #endif
-            if (es == null)
-            {
-                var esGo = new GameObject("EventSystem");
-                esGo.AddComponent<EventSystem>();
-                esGo.AddComponent<StandaloneInputModule>();
-            }
+            if (es == null) { var e = new GameObject("EventSystem"); e.AddComponent<EventSystem>(); e.AddComponent<StandaloneInputModule>(); }
             _font = ResolveFont();
 
             var cgo = new GameObject("LockstepDemoCanvas");
             _canvas = cgo.AddComponent<Canvas>();
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            var scaler = cgo.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280f, 720f);
-            scaler.matchWidthOrHeight = 0.5f;
+            var sc = cgo.AddComponent<CanvasScaler>();
+            sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            sc.referenceResolution = new Vector2(1280f, 720f);
+            sc.matchWidthOrHeight = 0.5f;
             cgo.AddComponent<GraphicRaycaster>();
 
-            var tagGo = new GameObject("NameTags", typeof(RectTransform));
+            var tagGo = new GameObject("Tags", typeof(RectTransform));
             tagGo.transform.SetParent(_canvas.transform, false);
             Stretch(tagGo.GetComponent<RectTransform>(), 0f, 0f, 0f, 0f);
-            _nameTagContainer = tagGo.transform;
+            _tagsRoot = tagGo.transform;
 
             BuildLauncherPanel();
             BuildLobbyPanel();
@@ -1118,181 +1037,168 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
         private void BuildLauncherPanel()
         {
-            RectTransform bg = CreatePanel(_canvas.transform, "LauncherPanel", new Color(0.06f, 0.08f, 0.13f, 0.92f));
+            RectTransform bg = CreatePanel(_canvas.transform, "LauncherBg", new Color(0.04f, 0.06f, 0.11f, 0.86f));
             Stretch(bg, 0f, 0f, 0f, 0f);
             _launcherPanel = bg.gameObject;
 
-            RectTransform card = CreatePanel(bg, "Card", new Color(0.11f, 0.14f, 0.21f, 1f));
+            RectTransform card = CreateRoundedPanel(bg, "GlassCard", new Color(0.09f, 0.12f, 0.19f, 0.96f));
             card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
-            card.sizeDelta = new Vector2(720f, 470f);
+            card.sizeDelta = new Vector2(680f, 450f);
+            AddSoftShadow(card.gameObject);
+            AddLangPill(card);
 
-            AddLangToggle(card);
+            Text title = CreateText(card, "", 25, Color.white, TextAnchor.UpperLeft, FontStyle.Bold);
+            SetTop(title.rectTransform, 24f, -190f, 38f);
+            BindLoc(title, "Lockstep 2.0 · 3D 帧同步竞技场", "Lockstep 2.0 · 3D Fix64 Arena");
 
-            Text title = CreateText(card, "", 23, Color.white, TextAnchor.UpperLeft, FontStyle.Bold);
-            SetTopAnchored(title.rectTransform, 20f, -190f, 36f);
-            BindLoc(title, "LockstepDemo — 完整闭环 3D 帧同步竞技场", "LockstepDemo — Closed-Loop 3D Fix64 Lockstep Arena");
-
-            Text sub = CreateText(card, "", 13, new Color(0.70f, 0.78f, 0.90f), TextAnchor.UpperLeft, FontStyle.Normal);
-            SetTopAnchored(sub.rectTransform, 58f, -48f, 36f);
+            Text sub = CreateText(card, "", 13, new Color(0.68f, 0.77f, 0.90f), TextAnchor.UpperLeft, FontStyle.Normal);
+            SetTop(sub.rectTransform, 64f, -52f, 38f);
             BindLoc(sub,
-                "闭环流程：连接纯 C# 控制台服务端/Host -> 房间准备 -> 20秒定点数抢金币碰撞 -> 结算入库 -> 确定性录像回放",
-                "Full Loop: Connect Pure C# Console Server/Host -> Room Ready -> 20s Fix64 Coin Rush -> Settlement -> Replay");
+                "定点数 Fix64 + 确定性自由行动 Bot + 玩家纯手动控制 + 真实人形动画 + 追帧 & 确定性录像回放",
+                "Fix64 Lockstep + Deterministic Free-Roaming Bots + Manual Player Control + Catch-Up & Deterministic Replay");
 
-            RectTransform cfg = CreatePanel(card, "Cfg", new Color(0.08f, 0.11f, 0.17f, 1f));
-            SetTopAnchored(cfg, 108f, -48f, 48f);
+            RectTransform cfg = CreateRoundedPanel(card, "Cfg", new Color(0.06f, 0.09f, 0.14f, 0.95f));
+            SetTop(cfg, 118f, -52f, 48f);
             var h = cfg.gameObject.AddComponent<HorizontalLayoutGroup>();
-            h.padding = new RectOffset(8, 8, 6, 6);
-            h.spacing = 8f;
+            h.padding = new RectOffset(8, 8, 6, 6); h.spacing = 8f;
             h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
+            Button trBtn = CreateRoundedButton(cfg, "", new Color(0.22f, 0.34f, 0.56f), () => { _useKcp = !_useKcp; RefreshLocalization(); });
+            _locRefreshers.Add(() => trBtn.GetComponentInChildren<Text>().text = _useKcp ? "KCP" : "TCP");
+            _ipInput = CreateRoundedInput(cfg, _ip);
+            _portInput = CreateRoundedInput(cfg, _port.ToString());
+            _nameInput = CreateRoundedInput(cfg, _nickname);
 
-            Button trBtn = CreateButton(cfg, "", new Color(0.24f, 0.36f, 0.56f), () => { _useKcp = !_useKcp; RefreshLocalization(); });
-            _locRefreshers.Add(() => trBtn.GetComponentInChildren<Text>().text = (_useKcp ? "KCP" : "TCP"));
-            _ipInput = CreateInputField(cfg, _ip);
-            _portInput = CreateInputField(cfg, _port.ToString());
-            _nameInput = CreateInputField(cfg, _nickname);
-
-            RectTransform btns = CreatePanel(card, "Buttons", new Color(0f, 0f, 0f, 0f));
-            SetTopAnchored(btns, 174f, -48f, 220f);
+            RectTransform btns = CreatePanel(card, "Btns", Color.clear);
+            SetTop(btns, 184f, -52f, 196f);
             var v = btns.gameObject.AddComponent<VerticalLayoutGroup>();
-            v.spacing = 12f;
-            v.childControlWidth = v.childControlHeight = v.childForceExpandWidth = v.childForceExpandHeight = true;
+            v.spacing = 12f; v.childControlWidth = v.childControlHeight = v.childForceExpandWidth = v.childForceExpandHeight = true;
 
-            BindBtn(CreateButton(btns, "", new Color(0.16f, 0.56f, 0.36f), () => StartMode(RunMode.ClientToConsole)),
-                "1. 连接纯 C# 控制台服务端 (推荐: 先运行 RunServer.bat 再多开连入)", "1. Connect Pure C# Console Server (127.0.0.1:7780)");
-            BindBtn(CreateButton(btns, "", new Color(0.20f, 0.46f, 0.78f), () => StartMode(RunMode.Host)),
-                "2. 启动 Unity 内置主机 Host (免控制台，本窗口做服 + 玩家)", "2. Start Unity Host (Embedded Server + Local Player)");
-            BindBtn(CreateButton(btns, "", new Color(0.68f, 0.44f, 0.16f), () => StartMode(RunMode.Solo)),
-                "3. 单机双端确定性抢金币预览 Solo (零端口秒开完整闭环+回放)", "3. Solo Dual-Client Coin Rush (Instant Local Full Loop)");
+            BindBtn(CreateRoundedButton(btns, "", new Color(0.10f, 0.64f, 0.44f), () => StartMode(RunMode.ConsoleServer)),
+                "1. 连接纯 C# 控制台服务端 (127.0.0.1:7780 · 多开真联机)", "1. Connect Pure C# Console Server (127.0.0.1:7780)");
+            BindBtn(CreateRoundedButton(btns, "", new Color(0.20f, 0.48f, 0.90f), () => StartMode(RunMode.UnityHost)),
+                "2. 启动 Unity 主机 Host (免控制台，本窗口做服 + 玩家 + Bot)", "2. Start Unity Host (Embedded Lockstep Server + Player + Bots)");
+            BindBtn(CreateRoundedButton(btns, "", new Color(0.52f, 0.34f, 0.86f), () => StartMode(RunMode.Solo)),
+                "3. 单机立即体验 (零配置，体验玩家手动控制 + 自由行动 Bot + 录像回放)", "3. Instant Solo Play (Manual Player + Free Bots + Replay)");
+
+            Text tip = CreateText(card, "", 12, new Color(0.60f, 0.70f, 0.84f), TextAnchor.MiddleLeft, FontStyle.Normal);
+            tip.rectTransform.anchorMin = new Vector2(0f, 0f); tip.rectTransform.anchorMax = new Vector2(1f, 0f); tip.rectTransform.pivot = new Vector2(0.5f, 0f);
+            tip.rectTransform.anchoredPosition = new Vector2(0f, 18f); tip.rectTransform.sizeDelta = new Vector2(-52f, 34f);
+            BindLoc(tip, "操作: WASD 抢金币碰撞 · [1] 摆手打招呼 · [2] 交谈互动 · 支持动态添加/移除确定性 Bot", "Controls: WASD Coin Rush · [1] Wave · [2] Talk · Dynamic Deterministic Bots");
         }
 
         private void BuildLobbyPanel()
         {
-            RectTransform bg = CreatePanel(_canvas.transform, "LobbyPanel", new Color(0.06f, 0.08f, 0.13f, 0.90f));
+            RectTransform bg = CreatePanel(_canvas.transform, "LobbyBg", new Color(0.04f, 0.06f, 0.11f, 0.86f));
             Stretch(bg, 0f, 0f, 0f, 0f);
             _lobbyPanel = bg.gameObject;
 
-            RectTransform card = CreatePanel(bg, "LobbyCard", new Color(0.11f, 0.14f, 0.21f, 1f));
+            RectTransform card = CreateRoundedPanel(bg, "LobbyCard", new Color(0.09f, 0.12f, 0.19f, 0.96f));
             card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
-            card.sizeDelta = new Vector2(640f, 420f);
-            AddLangToggle(card);
+            card.sizeDelta = new Vector2(620f, 400f);
+            AddSoftShadow(card.gameObject);
+            AddLangPill(card);
 
             Text title = CreateText(card, "", 22, Color.white, TextAnchor.UpperLeft, FontStyle.Bold);
-            SetTopAnchored(title.rectTransform, 20f, -180f, 34f);
-            BindLoc(title, "帧同步房间大厅 (等待准备与开局)", "Lockstep Room Lobby (Ready & Start)");
+            SetTop(title.rectTransform, 22f, -180f, 34f);
+            BindLoc(title, "帧同步房间大厅", "Lockstep Room Lobby");
 
-            _lobbyRosterText = CreateText(card, "", 15, new Color(0.86f, 0.92f, 0.98f), TextAnchor.UpperLeft, FontStyle.Normal);
-            Stretch(_lobbyRosterText.rectTransform, 24f, 24f, 70f, 120f);
+            _lobbyText = CreateText(card, "", 14, new Color(0.86f, 0.92f, 0.98f), TextAnchor.UpperLeft, FontStyle.Normal);
+            Stretch(_lobbyText.rectTransform, 24f, 24f, 68f, 92f);
 
-            RectTransform row = CreatePanel(card, "LobbyBtns", new Color(0f, 0f, 0f, 0f));
-            row.anchorMin = new Vector2(0f, 0f);
-            row.anchorMax = new Vector2(1f, 0f);
-            row.pivot = new Vector2(0.5f, 0f);
-            row.anchoredPosition = new Vector2(0f, 22f);
-            row.sizeDelta = new Vector2(-48f, 48f);
+            RectTransform row = CreatePanel(card, "Btns", Color.clear);
+            row.anchorMin = new Vector2(0f, 0f); row.anchorMax = new Vector2(1f, 0f); row.pivot = new Vector2(0.5f, 0f);
+            row.anchoredPosition = new Vector2(0f, 20f); row.sizeDelta = new Vector2(-48f, 44f);
             var h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
-            h.spacing = 10f;
-            h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
+            h.spacing = 10f; h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
 
-            BindBtn(CreateButton(row, "", new Color(0.20f, 0.48f, 0.78f), () =>
-            {
-                _localReady = !_localReady;
-                SendToServer(MsgReadyReq, new ReadyReqDto { Ready = _localReady });
-            }), "准备 / 取消准备", "Toggle Ready");
-
-            BindBtn(CreateButton(row, "", new Color(0.16f, 0.58f, 0.36f), () =>
-            {
-                SendToServer(MsgStartMatchReq, new ReadyReqDto { Ready = true });
-            }), "开始 20 秒对局!", "Start 20s Match!");
-
-            BindBtn(CreateButton(row, "", new Color(0.36f, 0.38f, 0.44f), () =>
-            {
-                StopSession();
-                SwitchPhase(GamePhase.Launcher);
-            }), "退出房间", "Leave");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.20f, 0.48f, 0.90f), () => { _localReady = !_localReady; SendToServer(MsgReadyReq, new ReadyReqDto { Ready = _localReady }); }), "准备 / 取消", "Toggle Ready");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.10f, 0.64f, 0.44f), () => SendToServer(MsgStartMatchReq, new ReadyReqDto { Ready = true })), "开始 30 秒对局", "Start 30s Match");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.32f, 0.36f, 0.46f), () => { StopSession(); SwitchPhase(GamePhase.Launcher); }), "返回", "Back");
         }
 
         private void BuildHudPanel()
         {
-            RectTransform hud = CreatePanel(_canvas.transform, "HudPanel", new Color(0f, 0f, 0f, 0f));
+            RectTransform hud = CreatePanel(_canvas.transform, "HudPanel", Color.clear);
             Stretch(hud, 0f, 0f, 0f, 0f);
             hud.GetComponent<Image>().raycastTarget = false;
             _hudPanel = hud.gameObject;
 
-            RectTransform top = CreatePanel(hud, "TopBar", new Color(0.08f, 0.11f, 0.16f, 0.90f));
-            top.anchorMin = new Vector2(0f, 1f);
-            top.anchorMax = new Vector2(1f, 1f);
-            top.pivot = new Vector2(0.5f, 1f);
-            top.sizeDelta = new Vector2(0f, 54f);
+            // 顶部悬浮玻璃胶囊条
+            RectTransform topPill = CreateRoundedPanel(hud, "TopPill", new Color(0.07f, 0.10f, 0.16f, 0.86f));
+            topPill.anchorMin = new Vector2(0f, 1f); topPill.anchorMax = new Vector2(1f, 1f); topPill.pivot = new Vector2(0.5f, 1f);
+            topPill.anchoredPosition = new Vector2(0f, -12f); topPill.sizeDelta = new Vector2(-28f, 48f);
+            AddSoftShadow(topPill.gameObject);
 
-            Text topTitle = CreateText(top, "", 18, Color.white, TextAnchor.MiddleLeft, FontStyle.Bold);
-            Stretch(topTitle.rectTransform, 16f, 260f, 4f, 4f);
-            BindLoc(topTitle, "Lockstep 3D 抢金币竞技场 (WASD 移动 · 1 挥手 · 2 热舞)", "Lockstep 3D Coin Rush (WASD Move · 1 Wave · 2 Dance)");
-            AddLangToggle(top);
+            _topMetricsText = CreateText(topPill, "", 14, Color.white, TextAnchor.MiddleLeft, FontStyle.Bold);
+            Stretch(_topMetricsText.rectTransform, 18f, 470f, 4f, 4f);
 
-            RectTransform card = CreatePanel(hud, "MetricsCard", new Color(0.08f, 0.10f, 0.16f, 0.85f));
-            card.anchorMin = card.anchorMax = card.pivot = new Vector2(0f, 1f);
-            card.anchoredPosition = new Vector2(14f, -66f);
-            card.sizeDelta = new Vector2(390f, 178f);
+            RectTransform hashPill = CreateRoundedPanel(topPill, "HashPill", new Color(0.10f, 0.56f, 0.36f, 1f));
+            PlaceRightPill(hashPill, -248f, 210f, 32f);
+            _hashPillBg = hashPill.GetComponent<Image>();
+            _hashPillText = CreateText(hashPill, "", 12, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+            Stretch(_hashPillText.rectTransform, 6f, 6f, 2f, 2f);
 
-            RectTransform badge = CreatePanel(card, "Badge", new Color(0.14f, 0.54f, 0.34f, 1f));
-            SetTopAnchored(badge, 8f, -18f, 30f);
-            _hashBadgeBg = badge.GetComponent<Image>();
-            _hashBadgeText = CreateText(badge, "", 13, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
-            Stretch(_hashBadgeText.rectTransform, 4f, 4f, 2f, 2f);
+            Button menuBtn = CreateRoundedButton(topPill, "", new Color(0.28f, 0.34f, 0.44f), () => { StopSession(); SwitchPhase(GamePhase.Launcher); });
+            PlaceRightPill(menuBtn.GetComponent<RectTransform>(), -138f, 100f, 32f);
+            BindBtn(menuBtn, "退出对局", "Exit");
 
-            _hudMetricsText = CreateText(card, "", 13, Color.white, TextAnchor.UpperLeft, FontStyle.Normal);
-            Stretch(_hudMetricsText.rectTransform, 12f, 12f, 44f, 8f);
+            Button langBtn = CreateRoundedButton(topPill, "", new Color(0.20f, 0.46f, 0.86f), () => { _isChinese = !_isChinese; RefreshLocalization(); });
+            PlaceRightPill(langBtn.GetComponent<RectTransform>(), -12f, 118f, 32f);
+            BindBtn(langBtn, "中文 / EN", "EN / 中文");
 
-            RectTransform bottom = CreatePanel(hud, "Bottom", new Color(0.07f, 0.09f, 0.14f, 0.90f));
-            bottom.anchorMin = new Vector2(0f, 0f);
-            bottom.anchorMax = new Vector2(1f, 0f);
-            bottom.pivot = new Vector2(0.5f, 0f);
-            bottom.sizeDelta = new Vector2(0f, 118f);
+            // 左下角紧凑日志
+            RectTransform logBox = CreateRoundedPanel(hud, "LogBox", new Color(0.06f, 0.09f, 0.15f, 0.78f));
+            logBox.anchorMin = logBox.anchorMax = logBox.pivot = new Vector2(0f, 0f);
+            logBox.anchoredPosition = new Vector2(14f, 14f);
+            logBox.sizeDelta = new Vector2(430f, 88f);
+            _logText = CreateText(logBox, "", 12, new Color(0.84f, 0.90f, 0.97f), TextAnchor.UpperLeft, FontStyle.Normal);
+            Stretch(_logText.rectTransform, 12f, 12f, 8f, 8f);
 
-            RectTransform row = CreatePanel(bottom, "Row", new Color(0f, 0f, 0f, 0f));
-            SetTopAnchored(row, 8f, -24f, 34f);
-            var h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
-            h.spacing = 8f;
-            h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
+            // 右下角动作与 Bot 快捷栏
+            RectTransform dock = CreateRoundedPanel(hud, "ActionDock", new Color(0.07f, 0.10f, 0.16f, 0.86f));
+            dock.anchorMin = dock.anchorMax = dock.pivot = new Vector2(1f, 0f);
+            dock.anchoredPosition = new Vector2(-14f, 14f);
+            dock.sizeDelta = new Vector2(680f, 64f);
+            AddSoftShadow(dock.gameObject);
 
-            BindBtn(CreateButton(row, "", new Color(0.18f, 0.56f, 0.42f), () => _pendingAction = 1), "挥手 [1]", "Wave [1]");
-            BindBtn(CreateButton(row, "", new Color(0.22f, 0.50f, 0.78f), () => _pendingAction = 2), "热舞 [2]", "Dance [2]");
-            BindBtn(CreateButton(row, "", new Color(0.74f, 0.24f, 0.24f), InjectDesyncCheat), "注入作弊 (测试 Desync)", "Inject Cheat (Desync)");
-            BindBtn(CreateButton(row, "", new Color(0.36f, 0.38f, 0.44f), () => { StopSession(); SwitchPhase(GamePhase.Launcher); }), "退出对局", "Exit");
+            var dh = dock.gameObject.AddComponent<HorizontalLayoutGroup>();
+            dh.padding = new RectOffset(10, 10, 10, 10); dh.spacing = 8f;
+            dh.childControlWidth = dh.childControlHeight = dh.childForceExpandWidth = dh.childForceExpandHeight = true;
 
-            _logText = CreateText(bottom, "", 12, new Color(0.84f, 0.90f, 0.96f), TextAnchor.UpperLeft, FontStyle.Normal);
-            Stretch(_logText.rectTransform, 14f, 14f, 48f, 6f);
+            BindBtn(CreateRoundedButton(dock, "", new Color(0.10f, 0.64f, 0.46f), () => _pendingAction = 1), "摆手打招呼 [1]", "Wave [1]");
+            BindBtn(CreateRoundedButton(dock, "", new Color(0.20f, 0.52f, 0.90f), () => _pendingAction = 2), "交谈互动 [2]", "Talk [2]");
+            Button addBotBtn = CreateRoundedButton(dock, "", new Color(0.52f, 0.34f, 0.86f), AddDeterministicBot);
+            _botBtnText = addBotBtn.GetComponentInChildren<Text>();
+            BindBtn(CreateRoundedButton(dock, "", new Color(0.32f, 0.36f, 0.46f), RemoveDeterministicBot), "- 移除 Bot", "- Remove Bot");
+            BindBtn(CreateRoundedButton(dock, "", new Color(0.76f, 0.24f, 0.28f), InjectDesyncCheat), "测试不同步", "Test Desync");
         }
 
         private void BuildSettlementPanel()
         {
-            RectTransform bg = CreatePanel(_canvas.transform, "SettlementPanel", new Color(0.05f, 0.07f, 0.12f, 0.90f));
+            RectTransform bg = CreatePanel(_canvas.transform, "SettleBg", new Color(0.04f, 0.06f, 0.11f, 0.88f));
             Stretch(bg, 0f, 0f, 0f, 0f);
             _settlementPanel = bg.gameObject;
 
-            RectTransform card = CreatePanel(bg, "Card", new Color(0.11f, 0.14f, 0.22f, 1f));
+            RectTransform card = CreateRoundedPanel(bg, "Card", new Color(0.09f, 0.12f, 0.19f, 0.98f));
             card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
-            card.sizeDelta = new Vector2(640f, 400f);
+            card.sizeDelta = new Vector2(600f, 380f);
+            AddSoftShadow(card.gameObject);
 
             _settlementText = CreateText(card, "", 15, Color.white, TextAnchor.UpperLeft, FontStyle.Bold);
-            Stretch(_settlementText.rectTransform, 26f, 26f, 24f, 96f);
+            Stretch(_settlementText.rectTransform, 26f, 26f, 24f, 88f);
 
-            RectTransform row = CreatePanel(card, "Row", new Color(0f, 0f, 0f, 0f));
-            row.anchorMin = new Vector2(0f, 0f);
-            row.anchorMax = new Vector2(1f, 0f);
-            row.pivot = new Vector2(0.5f, 0f);
-            row.anchoredPosition = new Vector2(0f, 22f);
-            row.sizeDelta = new Vector2(-48f, 48f);
+            RectTransform row = CreatePanel(card, "Btns", Color.clear);
+            row.anchorMin = new Vector2(0f, 0f); row.anchorMax = new Vector2(1f, 0f); row.pivot = new Vector2(0.5f, 0f);
+            row.anchoredPosition = new Vector2(0f, 20f); row.sizeDelta = new Vector2(-48f, 44f);
             var h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
-            h.spacing = 10f;
-            h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
+            h.spacing = 10f; h.childControlWidth = h.childControlHeight = h.childForceExpandWidth = h.childForceExpandHeight = true;
 
-            BindBtn(CreateButton(row, "", new Color(0.46f, 0.32f, 0.72f), StartDeterministicReplay), "观看确定性录像回放", "Watch Deterministic Replay");
-            BindBtn(CreateButton(row, "", new Color(0.16f, 0.56f, 0.36f), () =>
+            BindBtn(CreateRoundedButton(row, "", new Color(0.52f, 0.34f, 0.86f), StartReplay), "观看确定性录像回放", "Watch Deterministic Replay");
+            BindBtn(CreateRoundedButton(row, "", new Color(0.10f, 0.64f, 0.44f), () =>
             {
                 if (_mode == RunMode.Solo) StartSoloMatch();
                 else SendToServer(MsgReturnLobbyReq, new ReadyReqDto());
-            }), "返回大厅 / 再来一局", "Back to Lobby / Rematch");
+            }), "再来一局 / 返回大厅", "Rematch / Back to Lobby");
         }
 
         private void InjectDesyncCheat()
@@ -1300,7 +1206,6 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             if (_sim == null) return;
             LockstepBody b = _mode == RunMode.Solo && _soloSimB != null ? _soloSimB.World.GetBody(1) : _sim.World.GetBody(_localPlayerId);
             if (b != null) b.Position = new FixVec3(b.Position.X + Fix64.FromInt(3), b.Position.Y, b.Position.Z);
-
             if (_mode == RunMode.Solo && _hostServer != null && _soloSimB != null)
             {
                 int f = _hostServer.CurrentFrameId + 1;
@@ -1315,163 +1220,86 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
         private void UpdateLobbyText()
         {
-            if (_lobbyRosterText == null) return;
+            if (_lobbyText == null) return;
             var sb = new StringBuilder();
-            sb.AppendLine(T($"连接状态: {(_connected ? "已连接" : "连接中...")}  |  地址: {_ip}:{_port} ({(_useKcp ? "KCP" : "TCP")})", $"Status: {(_connected ? "Connected" : "Connecting...")}  |  {_ip}:{_port}"));
+            sb.AppendLine(T($"状态: {(_connected ? "已连接" : "连接中...")}  ·  {_ip}:{_port} ({(_useKcp ? "KCP" : "TCP")})", $"Status: {(_connected ? "Connected" : "Connecting...")}  ·  {_ip}:{_port}"));
             sb.AppendLine();
-            sb.AppendLine(T($"房间成员 ({_lobbyRoster.Count} 人):", $"Room Players ({_lobbyRoster.Count}):"));
             for (int i = 0; i < _lobbyRoster.Count; i++)
             {
                 PlayerMeta m = _lobbyRoster[i];
-                string me = m.PlayerId == _localPlayerId ? " ★" : "";
-                string rdy = m.Ready ? T("[已准备]", "[READY]") : T("[未准备]", "[WAITING]");
-                sb.AppendLine($"  P{m.PlayerId} · {m.Nickname}{me}   {rdy}");
+                sb.AppendLine($"  {(m.PlayerId == _localPlayerId ? "★ " : "  ")}P{m.PlayerId} · {m.Nickname,-14} {(m.Ready ? T("[已准备]", "[READY]") : T("[等待中]", "[WAIT]"))}");
             }
-            _lobbyRosterText.text = sb.ToString();
+            _lobbyText.text = sb.ToString();
         }
 
         private void UpdateHud()
         {
-            if (_hudMetricsText == null || _runner == null) return;
+            if (_topMetricsText == null || _runner == null) return;
             int curF = _runner.ExecutedFrameId;
-            float remainSec = Mathf.Max(0f, (_matchDurationFrames - curF) * FixedStepSec);
-            string tag = _phase == GamePhase.Replaying ? T("[录像回放中]", "[REPLAYING]") : T("[对局进行中]", "[IN MATCH]");
+            float remain = Mathf.Max(0f, (_matchDurationFrames - curF) * FixedStepSec);
+            int botCount = _sim != null ? _sim.Bots.Count : 0;
+            int myScore = (_sim != null && _sim.Scores.TryGetValue(_localPlayerId, out int sc)) ? sc : 0;
+            string tag = _phase == GamePhase.Replaying ? T("[回放]", "[REPLAY]") : T("[帧同步]", "[LOCKSTEP]");
 
-            if (_hashBadgeBg != null) _hashBadgeBg.color = !_desyncDetected ? new Color(0.14f, 0.54f, 0.34f, 1f) : new Color(0.76f, 0.18f, 0.18f, 1f);
-            if (_hashBadgeText != null) _hashBadgeText.text = !_desyncDetected
-                ? T($"{tag} StateHash: MATCH (比特一致)", $"{tag} StateHash: MATCH (Bit-Exact)")
-                : T("DESYNC 不同步告警!", "DESYNC DETECTED!");
+            _topMetricsText.text = T(
+                $"{tag} 剩余 {remain:F1}s  ·  帧 #{curF}  ·  你的得分: {myScore}  ·  Bot: {botCount}",
+                $"{tag} {remain:F1}s  ·  Frame #{curF}  ·  Score: {myScore}  ·  Bots: {botCount}");
 
-            _hudMetricsText.text = T(
-                $"剩余时间: {remainSec:F1}s  |  逻辑帧: #{curF}/{_matchDurationFrames}\n" +
-                $"本端 Hash: 0x{_runner.LastStateHash:X16}\n" +
-                $"已抢金币总数: {(_sim != null ? _sim.TotalCoinsCollected : 0)}  |  人数: {(_sim != null ? _sim.Roster.Count : 0)}\n" +
-                $"操作: WASD 抢金币碰撞 · [1] 挥手 · [2] 热舞",
-                $"Time Left: {remainSec:F1}s  |  Frame: #{curF}/{_matchDurationFrames}\n" +
-                $"Local Hash: 0x{_runner.LastStateHash:X16}\n" +
-                $"Coins Collected: {(_sim != null ? _sim.TotalCoinsCollected : 0)}  |  Players: {(_sim != null ? _sim.Roster.Count : 0)}\n" +
-                $"Controls: WASD Coin Rush · [1] Wave · [2] Dance");
-        }
-
-        private void AddLangToggle(Transform parent)
-        {
-            Button b = CreateButton(parent, "", new Color(0.20f, 0.44f, 0.80f), () => { _isChinese = !_isChinese; RefreshLocalization(); });
-            RectTransform rt = b.GetComponent<RectTransform>();
-            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = new Vector2(-14f, -12f);
-            rt.sizeDelta = new Vector2(124f, 32f);
-            BindLoc(b.GetComponentInChildren<Text>(), "中文 / EN", "EN / 中文");
-        }
-
-        private void RefreshLocalization()
-        {
-            for (int i = 0; i < _locRefreshers.Count; i++) _locRefreshers[i]?.Invoke();
-            UpdateLobbyText();
-            UpdateHud();
-        }
-
-        private void AppendLog(string line)
-        {
-            _logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {line}");
-            if (_logs.Count > 3) _logs.RemoveAt(_logs.Count - 1);
-            if (_logText != null) _logText.text = string.Join("\n", _logs);
-            Debug.Log("[LockstepDemo] " + line);
+            if (_hashPillBg != null) _hashPillBg.color = !_desyncDetected ? new Color(0.10f, 0.56f, 0.36f, 1f) : new Color(0.76f, 0.20f, 0.22f, 1f);
+            if (_hashPillText != null) _hashPillText.text = !_desyncDetected ? $"Hash MATCH · {_runner.LastStateHash:X8}" : "DESYNC ALERT!";
+            if (_botBtnText != null) _botBtnText.text = T($"+ 添加 Bot ({botCount})", $"+ Add Bot ({botCount})");
         }
 
         #endregion
 
-        #region ==================== 传输与基础 UI 辅助 ====================
+        #region ==================== 通用工具与程序圆角 Sprite ====================
 
-        private void SendToServer(int msgId, object dto)
-        {
-            if (_transport == null) return;
-            byte[] b = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto));
-            _transport.SendToServer(new Packet(_seqCounter++, msgId, NetScope.Global, string.Empty, b, b.Length));
-        }
-
-        private void SendToClient(int connId, int msgId, object dto)
-        {
-            if (_transport == null) return;
-            byte[] b = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto));
-            _transport.SendToClient(connId, new Packet(_seqCounter++, msgId, NetScope.Global, string.Empty, b, b.Length));
-        }
-
-        private void BroadcastHost(int msgId, object dto)
-        {
-            if (_transport == null || _hostConnToPlayer.Count == 0) return;
-            byte[] b = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto));
-            foreach (int cid in _hostConnToPlayer.Keys)
-            {
-                _transport.SendToClient(cid, new Packet(_seqCounter++, msgId, NetScope.Global, string.Empty, b, b.Length));
-            }
-        }
-
+        private void SendToServer(int msgId, object dto) { if (_transport == null) return; byte[] b = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto)); _transport.SendToServer(new Packet(_seq++, msgId, NetScope.Global, string.Empty, b, b.Length)); }
+        private void SendToClient(int cid, int msgId, object dto) { if (_transport == null) return; byte[] b = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto)); _transport.SendToClient(cid, new Packet(_seq++, msgId, NetScope.Global, string.Empty, b, b.Length)); }
+        private void BroadcastHost(int msgId, object dto) { if (_transport == null || _hostConnToPid.Count == 0) return; byte[] b = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto)); foreach (int cid in _hostConnToPid.Keys) _transport.SendToClient(cid, new Packet(_seq++, msgId, NetScope.Global, string.Empty, b, b.Length)); }
         private static string DecodePayload(Packet p) => p.Payload != null && p.PayloadLength > 0 ? Encoding.UTF8.GetString(p.Payload, p.PayloadOffset, p.PayloadLength) : string.Empty;
+        private void RefreshLocalization() { for (int i = 0; i < _locRefreshers.Count; i++) _locRefreshers[i]?.Invoke(); UpdateLobbyText(); UpdateHud(); }
+        private void AppendLog(string line) { _logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {line}"); if (_logs.Count > 3) _logs.RemoveAt(_logs.Count - 1); if (_logText != null) _logText.text = string.Join("\n", _logs); Debug.Log("[LockstepDemo] " + line); }
         private void BindLoc(Text t, string zh, string en) => _locRefreshers.Add(() => { if (t != null) t.text = T(zh, en); });
         private void BindBtn(Button b, string zh, string en) => BindLoc(b.GetComponentInChildren<Text>(), zh, en);
 
-        private Font ResolveFont()
+        private void AddLangPill(Transform p)
         {
-            Font f = null;
-            try { f = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimHei", "Segoe UI", "Arial" }, 16); } catch { }
-            return f ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+            Button b = CreateRoundedButton(p, "", new Color(0.20f, 0.46f, 0.86f), () => { _isChinese = !_isChinese; RefreshLocalization(); });
+            RectTransform rt = b.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = new Vector2(-20f, -20f); rt.sizeDelta = new Vector2(126f, 34f);
+            BindBtn(b, "中文 / EN", "EN / 中文");
         }
 
-        private RectTransform CreatePanel(Transform p, string n, Color c)
+        private static void PlaceRightPill(RectTransform rt, float x, float w, float h) { rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(1f, 0.5f); rt.anchoredPosition = new Vector2(x, 0f); rt.sizeDelta = new Vector2(w, h); }
+        private static void CreateBox(Transform parent, string name, Vector3 pos, Vector3 scale, Color c) { var g = GameObject.CreatePrimitive(PrimitiveType.Cube); g.name = name; g.transform.SetParent(parent); g.transform.position = pos; g.transform.localScale = scale; g.GetComponent<Renderer>().material = CreateSafeMaterial(c); }
+        private static Material CreateSafeMaterial(Color c) { var m = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default")); m.color = c; return m; }
+        private Font ResolveFont() { Font f = null; try { f = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimHei", "Segoe UI", "Arial" }, 16); } catch { } return f ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf"); }
+
+        private static Sprite CreateRoundedRectSprite(int size, int radius)
         {
-            var g = new GameObject(n, typeof(RectTransform), typeof(Image));
-            g.transform.SetParent(p, false);
-            g.GetComponent<Image>().color = c;
-            return g.GetComponent<RectTransform>();
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            Color[] px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = x < radius ? radius - x : (x >= size - radius ? x - (size - radius - 1) : 0);
+                    int dy = y < radius ? radius - y : (y >= size - radius ? y - (size - radius - 1) : 0);
+                    px[y * size + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(radius - Mathf.Sqrt(dx * dx + dy * dy) + 0.5f));
+                }
+            tex.SetPixels(px); tex.Apply();
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
         }
 
-        private Text CreateText(Transform p, string s, int sz, Color c, TextAnchor al, FontStyle st)
-        {
-            var g = new GameObject("Text", typeof(RectTransform), typeof(Text));
-            g.transform.SetParent(p, false);
-            var t = g.GetComponent<Text>();
-            t.font = _font; t.text = s; t.fontSize = sz; t.color = c; t.alignment = al; t.fontStyle = st;
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            return t;
-        }
-
-        private Button CreateButton(Transform p, string lbl, Color bg, Action onClick)
-        {
-            var g = new GameObject("Btn", typeof(RectTransform), typeof(Image), typeof(Button));
-            g.transform.SetParent(p, false);
-            g.GetComponent<Image>().color = bg;
-            var b = g.GetComponent<Button>();
-            b.onClick.AddListener(() => onClick?.Invoke());
-            Text t = CreateText(g.transform, lbl, 14, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
-            Stretch(t.rectTransform, 6f, 6f, 4f, 4f);
-            return b;
-        }
-
-        private InputField CreateInputField(Transform p, string init)
-        {
-            var g = new GameObject("Input", typeof(RectTransform), typeof(Image), typeof(InputField));
-            g.transform.SetParent(p, false);
-            g.GetComponent<Image>().color = new Color(0.18f, 0.22f, 0.30f, 1f);
-            var inp = g.GetComponent<InputField>();
-            Text t = CreateText(g.transform, init, 14, Color.white, TextAnchor.MiddleLeft, FontStyle.Normal);
-            Stretch(t.rectTransform, 8f, 8f, 4f, 4f);
-            inp.textComponent = t; inp.text = init;
-            return inp;
-        }
-
-        private static void SetTopAnchored(RectTransform rt, float topOffset, float widthDelta, float height)
-        {
-            rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(1f, 1f); rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = new Vector2(0f, -topOffset);
-            rt.sizeDelta = new Vector2(widthDelta, height);
-        }
-
-        private static void Stretch(RectTransform rt, float l, float r, float t, float b)
-        {
-            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
-            rt.offsetMin = new Vector2(l, b); rt.offsetMax = new Vector2(-r, -t);
-        }
-
+        private RectTransform CreatePanel(Transform p, string n, Color c) { var g = new GameObject(n, typeof(RectTransform), typeof(Image)); g.transform.SetParent(p, false); g.GetComponent<Image>().color = c; return g.GetComponent<RectTransform>(); }
+        private RectTransform CreateRoundedPanel(Transform p, string n, Color c) { var g = new GameObject(n, typeof(RectTransform), typeof(Image)); g.transform.SetParent(p, false); var i = g.GetComponent<Image>(); i.sprite = _roundedSprite; i.type = Image.Type.Sliced; i.color = c; return g.GetComponent<RectTransform>(); }
+        private Text CreateText(Transform p, string s, int sz, Color c, TextAnchor al, FontStyle st) { var g = new GameObject("Text", typeof(RectTransform), typeof(Text)); g.transform.SetParent(p, false); var t = g.GetComponent<Text>(); t.font = _font; t.text = s; t.fontSize = sz; t.color = c; t.alignment = al; t.fontStyle = st; t.horizontalOverflow = HorizontalWrapMode.Wrap; return t; }
+        private Button CreateRoundedButton(Transform p, string lbl, Color bg, Action oc) { var g = new GameObject("Btn", typeof(RectTransform), typeof(Image), typeof(Button)); g.transform.SetParent(p, false); var i = g.GetComponent<Image>(); i.sprite = _roundedSprite; i.type = Image.Type.Sliced; i.color = bg; var b = g.GetComponent<Button>(); b.onClick.AddListener(() => oc?.Invoke()); Text t = CreateText(g.transform, lbl, 13, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold); Stretch(t.rectTransform, 6f, 6f, 4f, 4f); return b; }
+        private InputField CreateRoundedInput(Transform p, string init) { var g = new GameObject("Inp", typeof(RectTransform), typeof(Image), typeof(InputField)); g.transform.SetParent(p, false); var i = g.GetComponent<Image>(); i.sprite = _roundedSprite; i.type = Image.Type.Sliced; i.color = new Color(0.14f, 0.18f, 0.27f, 1f); var inp = g.GetComponent<InputField>(); Text t = CreateText(g.transform, init, 13, Color.white, TextAnchor.MiddleLeft, FontStyle.Normal); Stretch(t.rectTransform, 10f, 10f, 4f, 4f); inp.textComponent = t; inp.text = init; return inp; }
+        private static void AddSoftShadow(GameObject go) { var sh = go.AddComponent<Shadow>(); sh.effectColor = new Color(0f, 0f, 0f, 0.42f); sh.effectDistance = new Vector2(0f, -4f); }
+        private static void SetTop(RectTransform rt, float top, float wd, float h) { rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(1f, 1f); rt.pivot = new Vector2(0.5f, 1f); rt.anchoredPosition = new Vector2(0f, -top); rt.sizeDelta = new Vector2(wd, h); }
+        private static void Stretch(RectTransform rt, float l, float r, float t, float b) { rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = new Vector2(l, b); rt.offsetMax = new Vector2(-r, -t); }
         private void OnDestroy() => StopSession();
 
         #endregion

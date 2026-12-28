@@ -1,4 +1,4 @@
-﻿#if UNITY_EDITOR
+#if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -107,8 +107,6 @@ namespace StellarNet.Lite.Editor
         #region 菜单入口
 
         public static void ManualRun() => RunScanAndGenerate(false);
-
-        [MenuItem("StellarNetLite/强制重新生成协议与组件常量表", false, 1)]
         public static void ForceRun() => RunScanAndGenerate(true);
 
         #endregion

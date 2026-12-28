@@ -85,12 +85,10 @@ https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.s
 }
 ```
 
-### 导入官方示例（全零 TMP 依赖 · 4 套闭环 3D 案例 · 支持纯 C# 控制台独立服 · 一键中英文切换）
-安装完成后，在 Package Manager 中选中 **StellarNet Lite** -> 展开 **Samples** 即可按需一键 Import。**无需导入 TextMeshPro 字体包即可直接运行**，所有示例支持右上角一键切换 **中文 / EN**，并可通过菜单 **`StellarNetLite -> Launch Pure C# Console Server (.NET 8)`** 一键启动纯 C# 控制台服务端，或 **`StellarNetLite -> Build Multi-Client Samples`** 一键构建多开 Windows `.exe`：
-- `SocialDemo`（状态同步完整闭环）：`Client/Scenes/SocialDemoBoot.unity` — 统一启动面板 (`Host/Client/Server`, `KCP/TCP`) -> 登录 -> 大厅/建房/准备 -> 3D `HumanF` 社交房间动画状态同步 -> 结算 -> 录像回放 -> 返回大厅
-- `LockstepDemo`（帧同步完整闭环）：`Scenes/LockstepDemo.unity` — 直连纯 C# 控制台服 (`:7780`) 或 Host/Solo -> 房间大厅准备 -> 20 秒 `Fix64` 定点数 3D 抢金币碰撞（含晚加入追帧与实时 `StateHash` 校验）-> 结算入库 -> 零流量确定性录像回放 -> 返回大厅
-- `HybridSyncDemo`（三合一混合同步完整闭环）：`Scenes/HybridSyncDemo.unity` — HTTP 弱联网登录 (`:18080`) -> StateSync 2.0 世界广场 (`:7785`, `SpatialGridAoi` + 28B 量化压缩 + 聊天) -> 走入蓝色传送门切入 Lockstep 帧同步副本决斗 -> HTTP 结算写入数据库 -> 返回世界广场
-- `HttpWeakNetDemo`（弱联网 + 自定义接口 + 数据库持久化闭环）：`Scenes/HttpWeakNetDemo.unity` — 直连纯 C# 控制台 HTTP 服务端 (`:18080`)，内置**服务端新增接口与客户端请求标准范例**（`/api/demo/mail/claim`）、401 鉴权、幂等防重、CAS 乐观锁、`DirtyEntityFlusher` 落盘、3D 角色换装与多端共享排行榜
+### 导入官方双精品示例（全零 TMP 依赖 · 圆角现代 HUD · 自由行动 Bot · 一键中英文切换）
+安装完成后，在 Package Manager 中选中 **StellarNet Lite** -> 展开 **Samples** 即可按需一键 Import。**无需导入 TextMeshPro 字体包即可直接运行**，所有界面采用 Unity 内置 `Text` + 程序圆角玻璃拟态 UI，支持右上角一键切换 **中文 / EN**，并可在 **`StellarNetLite -> Control Center`** 内一键启动纯 C# 控制台服务端或构建多开 Windows `.exe`：
+- `StateSyncDemo`（状态同步 3D 社交广场）：`Scenes/StateSyncDemo.unity` — 连接纯 C# 控制台服务端 (`:7785` + HTTP `:18080`) / Unity Host / 单机立即体验；玩家纯手动 WASD 控制 + `[1]` 摆手打招呼 + `[2]` 交谈互动（完整 `Idle / Walk / Wave / Talk` 人形动画），支持动态增删**自由行动并主动打招呼的 Bot**，并内置弱联网领奖（`/api/demo/mail/claim`）与多端共享排行榜抽屉。
+- `LockstepDemo`（帧同步 3D 定点数竞技场）：`Scenes/LockstepDemo.unity` — 连接纯 C# 控制台服务端 (`:7780`) / Unity Host / 单机闭环；大厅准备 -> 30 秒 `Fix64` 定点数 3D 抢金币碰撞（玩家纯手动控制 + 动态增删**确定性自由行动 Bot** + 晚加入追帧 + 实时 `StateHash` 校验）-> 结算 -> 零流量确定性录像回放 -> 再来一局。
 
 > 📘 纯 C# 控制台服务端启动、**MySQL / MongoDB / InMemory 数据库连接代码示例**与**弱联网新增接口教程**详见：[Docs/ServerAndDatabaseGuide.md](Docs/ServerAndDatabaseGuide.md) 及 `ServerTemplate~/ServerHost/Samples/`。
 
@@ -137,7 +135,7 @@ https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.s
 }
 ```
 
-内置 MCP 工具包括：`stellarnet_inspect_project`、`stellarnet_list_protocols`、`stellarnet_list_modules_components`、`stellarnet_get_config`、`stellarnet_run_codegen`、`stellarnet_scaffold_protocol`、`stellarnet_multiplay_control`、`stellarnet_export_server`、`stellarnet_get_audit_log`。
+内置 **18 个 MCP Tools + Resources + Prompts**（`stellarnet_inspect_project`、`stellarnet_diagnose_setup`、`stellarnet_list_protocols`、`stellarnet_list_modules_components`、`stellarnet_list_net_prefabs`、`stellarnet_get_config`、`stellarnet_update_config`、`stellarnet_scaffold_protocol`、`stellarnet_scaffold_module`、`stellarnet_scaffold_room_component`、`stellarnet_scaffold_http_endpoint`、`stellarnet_scaffold_db_entity`、`stellarnet_run_codegen`、`stellarnet_setup_scene_launcher`、`stellarnet_multiplay_control`、`stellarnet_console_server_control`、`stellarnet_export_server`、`stellarnet_get_audit_log`），配合 `Skills~/`（`SKILL.md` + 4 份专项实战指南），支持 AI 全流程自主实现多人项目。
 
 ---
 

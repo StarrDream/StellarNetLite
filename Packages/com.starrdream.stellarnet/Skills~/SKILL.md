@@ -1,35 +1,72 @@
 ---
 name: stellarnet-v2
-description: Guide and MCP tool workflow for developing multiplayer games with StellarNet Lite 2.0 (Unity 2022.3 LTS - Unity 6+ unified client/server development, .NET 8 headless server with ALC hotfix, HTTP weak-net, StateSync 2.0, Lockstep, and MySQL/MongoDB persistence).
+description: Complete engineering guide and MCP autonomous workflow for building Unity multiplayer games with StellarNet Lite 2.0 (StateSync 2.0, Fix64 Lockstep, HTTP Weak-Net, MySQL/MongoDB/InMemory DB, Standalone .NET 8 Server with ALC Hotfix, and Editor Multi-Play).
 ---
 
-# StellarNet Lite 2.0 Development Skill
+# StellarNet Lite 2.0 — AI Autonomous Multiplayer Development Skill
 
-When working in a Unity project that uses **StellarNet Lite 2.0** (`com.starrdream.stellarnet`), follow these architecture rules and prefer calling the built-in **StellarNet MCP Server** (`http://127.0.0.1:8095/mcp`) for inspection, scaffolding, codegen, multi-play testing, and server export.
+You are operating a Unity project powered by **StellarNet Lite 2.0** with a live built-in MCP Server (`http://127.0.0.1:8095/mcp`).
+Use the MCP tools below to **inspect, scaffold, configure, generate code, test in-process Multi-Play, operate the Pure C# .NET 8 Console Server, hotfix, and build** autonomously.
 
-## Core Architecture Rules
+---
 
-1. **Pure C# Server & Shared Boundary (`noEngineReferences: true`)**
-   - Code inside `Shared` and `Server` MUST NOT reference `UnityEngine`.
-   - Use `NetVector3` / `NetQuaternion` for state sync math, `Fix64` / `FixVec3` for Lockstep math, `NetLogger` for logging, and `StellarNetEnvironment` for paths.
-2. **Static Code Generation (Zero Runtime Reflection on Hot Paths)**
-   - After adding/modifying `[NetMsg]`, `[ServerModule]`, `[ClientModule]`, `[RoomComponent]`, or `[NetHandler]`, ALWAYS run `stellarnet_run_codegen` (or menu `StellarNetLite/强制重新生成协议与组件常量表`).
-   - Generated files live in the user project's `Assets/StellarNetLiteGenerated/` and self-register into the read-only UPM package via `GeneratedRegistryHub` / `GeneratedRuntimeAccess`.
-3. **Hotfix Separation (Model vs Logic)**
-   - In exported `.NET 8` standalone servers, persistent state (`Model`) lives in the host domain while handlers & business logic live in collectible `Hotfix.dll` implementing `IServerHotfixEntry`.
-   - Always register any timers/callbacks created during hotfix into `HotfixScope` so the previous `AssemblyLoadContext` can be cleanly garbage-collected on swap.
-4. **Choose the Right Sync Mode**
-   - **HTTP Weak-Net** (`StellarNet.Lite.HttpWeakNet`): Login, shop, inventory, mail, leaderboards. Always attach `IdempotencyKey` for write operations.
-   - **StateSync 2.0** (`StellarNet.Lite.StateSync`): Social/party/action games. Use `QuantizedEntityDelta`, `SpatialGridAoi`, and `PredictionReconciliationBuffer`.
-   - **Lockstep** (`StellarNet.Lite.Lockstep`): Deterministic RTS/MOBA/fighting. NEVER use `float`, `double`, `System.Random`, or `Dictionary` iteration inside `ILockstepSimulation.StepFrame` — use `Fix64`, `FixVec3`, `DeterministicRandom`, and sorted entity lists.
-5. **Server-Only Persistence**
-   - Use `IRepository<TEntity>` + `DirtyEntityFlusher<TEntity>` for server persistence (`InMemory` in Editor, `MySQL`/`MongoDB` in exported `.NET 8` ServerHost). Never add DB driver DLLs to Unity client assemblies.
+## 1. Golden Workflow for Building Any Multiplayer Feature
 
-## Recommended MCP Tool Workflow
+1. **Inspect & Diagnose First**:
+   - Call `stellarnet_inspect_project` and `stellarnet_diagnose_setup`.
+   - Call `stellarnet_list_protocols` and `stellarnet_list_modules_components` to avoid MsgId or name collisions.
+2. **Choose Sync Architecture & Scaffold**:
+   - **StateSync 2.0 (Social / Party / Action / MMO)**: Call `stellarnet_scaffold_room_component(featureName, syncMode="StateSync")`. Read `references/statesync-workflow.md`.
+   - **Fix64 Lockstep (RTS / MOBA / Fighting / Deterministic Arena)**: Call `stellarnet_scaffold_room_component(featureName, syncMode="Lockstep")`. Read `references/lockstep-workflow.md`.
+   - **Global System (Lobby / Chat / Friend / Mail)**: Call `stellarnet_scaffold_module(moduleName)`.
+   - **HTTP Weak-Net + Database (Login / Shop / Inventory / Leaderboard)**: Call `stellarnet_scaffold_db_entity(entityName)` and `stellarnet_scaffold_http_endpoint(endpointName, route)`. Read `references/http-and-database-workflow.md`.
+   - **Custom Individual Protocol**: Call `stellarnet_scaffold_protocol(protocolName, scope, direction, msgId, fields)`.
+3. **Mandatory Static Codegen**:
+   - After adding/editing any `[NetMsg]`, `[ServerModule]`, `[ClientModule]`, `[RoomComponent]`, or `NetPrefabs`, ALWAYS call `stellarnet_run_codegen` (writes to `Assets/StellarNetLiteGenerated/` and reverse-registers via `GeneratedRegistryHub`).
+4. **Configure & Assemble Scene**:
+   - Call `stellarnet_update_config` to set IP/Port/TickRate or switch DB (`InMemory` / `MySql` / `MongoDb`).
+   - Call `stellarnet_setup_scene_launcher` to add `StellarNetAppManager` + `KcpTransportProvider` / `TcpTransportProvider`.
+5. **Test & Verify**:
+   - Call `stellarnet_multiplay_control(action="start", clientCount=2)` and `set_network(latencyMs=80, jitterMs=20, packetLossPercent=2)` for zero-port in-process testing.
+   - Call `stellarnet_console_server_control(action="launch")` or `stellarnet_export_server` for Pure C# `.NET 8` headless server testing & zero-disconnect ALC hotfix (`references/server-hotfix-deploy.md`).
 
-1. Inspect workspace state: `stellarnet_inspect_project`
-2. Query existing protocols & modules before writing new code: `stellarnet_list_protocols`, `stellarnet_list_modules_components`
-3. Scaffold new protocols cleanly: `stellarnet_scaffold_protocol`
-4. Regenerate static bindings: `stellarnet_run_codegen`
-5. Validate multi-client behavior in Editor without launching extra processes: `stellarnet_multiplay_control`
-6. Export standalone `.NET 8` headless server: `stellarnet_export_server`
+---
+
+## 2. Full MCP Tool Reference (18 Tools)
+
+| Category | Tool Name | Purpose |
+| :--- | :--- | :--- |
+| **Inspect** | `stellarnet_inspect_project` | Active scene, Unity version, config, diagnostics, Multi-Play state |
+| | `stellarnet_diagnose_setup` | Check codegen, config, and `.NET 8` server template health |
+| | `stellarnet_list_protocols` | List all `[NetMsg]` & `[HttpRoute]` protocols |
+| | `stellarnet_list_modules_components` | List all Server/Client modules & Room components |
+| | `stellarnet_list_net_prefabs` | List all registered `NetPrefabs` |
+| **Config** | `stellarnet_get_config` | Read `netconfig.json` & `database_config.json` |
+| | `stellarnet_update_config` | Update IP/Port/TickRate/MaxConnections & DB Provider/ConnStr |
+| **Scaffold** | `stellarnet_scaffold_protocol` | Generate zero-reflection `ILiteNetSerializable` `[NetMsg]` |
+| | `stellarnet_scaffold_module` | Generate Global Protocols + `ServerModule` + `ClientModule` |
+| | `stellarnet_scaffold_room_component` | Generate StateSync or Lockstep Room Protocols + Server/Client components |
+| | `stellarnet_scaffold_http_endpoint` | Generate `[HttpRoute]` Req/Resp + Router registration + Client call |
+| | `stellarnet_scaffold_db_entity` | Generate `IEntityDocument` + CAS/DirtyFlusher repository service |
+| **Build/Gen** | `stellarnet_run_codegen` | Regenerate static protocol/component/prefab registries |
+| | `stellarnet_setup_scene_launcher` | Add `StellarNetAppManager` + KCP/TCP or open sample scene |
+| **Runtime** | `stellarnet_multiplay_control` | Start/stop/add clients/inject weak-net latency & loss in Editor |
+| | `stellarnet_console_server_control` | Launch Pure C# Console Server, query `:18090`, reload config, push Hotfix DLL |
+| | `stellarnet_export_server` | Export standalone `.NET 8` server OR build multi-client sample `.exe` |
+| | `stellarnet_get_audit_log` | View MCP execution audit history |
+
+---
+
+## 3. Hard Architecture Rules (Never Violate)
+1. **Pure C# Server Isolation**: Never reference `UnityEngine` inside `StellarNet.Shared` or `StellarNet.Server` code. Use `NetVector3`, `NetQuaternion`, `NetLogger`, and `StellarNetEnvironment`.
+2. **Zero TMP in UI Samples**: Prefer Unity built-in `UnityEngine.UI.Text` / `InputField` with dynamic OS CJK font fallback so projects run without TMP Essential Resources.
+3. **Lockstep Determinism**: Never use `float`, `double`, `UnityEngine.Random`, or `Dictionary` iteration order inside `ILockstepSimulation.StepFrame`. Always use `Fix64`, `FixVec3`, `DeterministicRandom`, and `DeterministicCollisionWorld`.
+4. **Hotfix Unload Hygiene**: Any timer, event subscription, or handler registered inside `IServerHotfixEntry.RegisterServer` MUST be registered into `HotfixScope.OnDispose(...)` so old `AssemblyLoadContext` instances GC-collect cleanly.
+
+---
+
+## 4. Deep-Dive Reference Guides
+- `references/statesync-workflow.md` — StateSync 2.0 (`SpatialGridAoi`, `StateQuantizer`, `PredictionReconciliationBuffer`, 3D humanoid animations & bots)
+- `references/lockstep-workflow.md` — Lockstep (`Fix64`, `DeterministicCollisionWorld`, catch-up, `StateHash` desync detection & deterministic bots)
+- `references/http-and-database-workflow.md` — HTTP Weak-Net custom endpoints, Bearer auth, idempotency, MySQL/MongoDB/InMemory CAS & `DirtyEntityFlusher`
+- `references/server-hotfix-deploy.md` — Pure C# `.NET 8` console server, Docker deployment, zero-disconnect ALC hotfix & atomic config hot-reload

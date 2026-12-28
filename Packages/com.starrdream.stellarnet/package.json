@@ -12,24 +12,14 @@
   },
   "samples": [
     {
-      "displayName": "SocialDemo (StateSync 3D Social Room & Replay)",
-      "description": "Complete closed-loop 3D StateSync demo (Unified Host/Client/Server launcher -> Login -> Lobby -> 3D Social Room -> Settlement -> Replay). Zero TMP, built-in Text with CN/EN toggle.",
-      "path": "Samples~/SocialDemo"
+      "displayName": "StateSyncDemo (3D Social Plaza, Bots & HTTP)",
+      "description": "Polished 3D StateSync 2.0 sample (AOI + 28B Quantizer + Free-Roaming Bots + Manual Player Control + Idle/Walk/Wave/Talk Humanoid Animations + HTTP Weak-Net & Shared Leaderboard). Zero TMP, CN/EN toggle.",
+      "path": "Samples~/StateSyncDemo"
     },
     {
-      "displayName": "LockstepDemo (3D Fix64 Lockstep Coin Rush & Replay)",
-      "description": "Complete closed-loop 3D humanoid Fix64 Lockstep demo (Connect Pure C# Console Server or Host -> Room Ready -> 20Hz Coin Rush -> Settlement -> Deterministic Replay). Zero TMP, CN/EN toggle.",
+      "displayName": "LockstepDemo (3D Fix64 Arena, Bots & Replay)",
+      "description": "Polished 3D Fix64 Lockstep sample (Pure C# Console Server / Host / Solo + Deterministic Free-Roaming Bots + Manual Player Control + Idle/Walk/Wave/Talk Animations + Catch-Up & Deterministic Replay). Zero TMP, CN/EN toggle.",
       "path": "Samples~/LockstepDemo"
-    },
-    {
-      "displayName": "HybridSyncDemo (HTTP + StateSync Plaza + Lockstep Dungeon)",
-      "description": "Complete 3-in-1 closed-loop Hybrid Sync demo: HTTP Login & DB -> StateSync 2.0 AOI/28B World Plaza -> Portal into Fix64 Lockstep Dungeon -> HTTP Settlement & Return. Zero TMP, CN/EN toggle.",
-      "path": "Samples~/HybridSyncDemo"
-    },
-    {
-      "displayName": "HttpWeakNetDemo (3D Avatar Shop, Custom API & DB)",
-      "description": "Complete closed-loop HTTP Weak-Net demo with Pure C# Console Server integration, custom endpoint tutorial (/api/demo/mail/claim), 401 auth, idempotency, CAS lock, DirtyFlusher & shared leaderboard. Zero TMP, CN/EN toggle.",
-      "path": "Samples~/HttpWeakNetDemo"
     }
   ],
   "keywords": [

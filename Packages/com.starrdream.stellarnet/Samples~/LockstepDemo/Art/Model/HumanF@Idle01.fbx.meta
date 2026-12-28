@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: 64655346edfd42309ee48bb7778176bf
+guid: befa81e46bb342529f4b379d9ccdb93d
 ModelImporter:
   serializedVersion: 22200
   internalIDToNameTable: []
@@ -177,7 +177,7 @@ ModelImporter:
       - path: Rig/B-root/B-spineProxy
         weight: 1
       maskType: 1
-      maskSource: {fileID: 31900000, guid: 0451d870e7114950891bbc52eff5bbd3, type: 2}
+      maskSource: {fileID: 31900000, guid: ca76d294f35849cfae7a463912f94a9a, type: 2}
       additiveReferencePoseFrame: 0
     isReadable: 0
   meshes:
@@ -953,7 +953,7 @@ ModelImporter:
     hasTranslationDoF: 0
     hasExtraRoot: 0
     skeletonHasParents: 1
-  lastHumanDescriptionAvatarSource: {fileID: 9000000, guid: f45656b7900445fea19325c9a5c55086,
+  lastHumanDescriptionAvatarSource: {fileID: 9000000, guid: d96f74fb8e094d61932fc98233e223fd,
     type: 3}
   autoGenerateAvatarMappingIfUnspecified: 1
   animationType: 3

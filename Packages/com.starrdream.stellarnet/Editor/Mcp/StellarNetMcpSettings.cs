@@ -63,6 +63,12 @@ namespace StellarNet.Lite.Editor.Mcp
             set => EditorPrefs.SetBool(Prefix + "AllowServerExport", value);
         }
 
+        public static bool AllowBuildAndConsole
+        {
+            get => EditorPrefs.GetBool(Prefix + "AllowBuildAndConsole", true);
+            set => EditorPrefs.SetBool(Prefix + "AllowBuildAndConsole", value);
+        }
+
         public static bool AuditLoggingEnabled
         {
             get => EditorPrefs.GetBool(Prefix + "AuditLoggingEnabled", true);
@@ -127,7 +133,22 @@ namespace StellarNet.Lite.Editor.Mcp
                 }
 
                 File.Copy(srcSkill, destPath, true);
-                return (true, $"已安装 StellarNet 2.0 Skill 至: {destPath}");
+
+                // 同时复制 references/ 下的全部进阶指南，让 AI 掌握完整开发知识库
+                string srcRefs = Path.Combine(pkgRoot, "Skills~", "references");
+                int refCount = 0;
+                if (Directory.Exists(srcRefs) && !destPath.EndsWith(".mdc", StringComparison.OrdinalIgnoreCase))
+                {
+                    string destRefs = Path.Combine(destDir, "references");
+                    Directory.CreateDirectory(destRefs);
+                    foreach (string rf in Directory.GetFiles(srcRefs, "*.md"))
+                    {
+                        File.Copy(rf, Path.Combine(destRefs, Path.GetFileName(rf)), true);
+                        refCount++;
+                    }
+                }
+
+                return (true, $"已安装 StellarNet 2.0 完整 Skill 包 (SKILL.md + {refCount} 份专项指南) 至: {destPath}");
             }
             catch (Exception ex)
             {

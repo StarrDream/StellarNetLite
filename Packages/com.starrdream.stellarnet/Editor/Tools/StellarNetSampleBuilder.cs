@@ -8,19 +8,19 @@ using UnityEngine;
 namespace StellarNet.Lite.Editor
 {
     /// <summary>
-    /// 一键构建多客户端可运行的独立 Windows 示例程序（自动启用后台运行与窗口化模式，方便同机多开 2~4 个窗口联机）。
+    /// 供 Control Center 与 MCP Server 调用的构建与纯 C# 控制台服务端启动工具（不再污染顶部菜单栏）。
     /// </summary>
     public static class StellarNetSampleBuilder
     {
-        [MenuItem("StellarNetLite/Launch Pure C# Console Server (.NET 8)", false, 490)]
-        public static void LaunchPureCSharpConsoleServer()
+        public static bool LaunchPureCSharpConsoleServer(out string info)
         {
             string pkgRoot = Path.GetFullPath("Packages/com.starrdream.stellarnet");
             string batPath = Path.Combine(pkgRoot, "ServerTemplate~", "RunServer.bat");
             if (!File.Exists(batPath))
             {
-                Debug.LogError("[StellarNetSampleBuilder] 未找到 RunServer.bat: " + batPath);
-                return;
+                info = "未找到 RunServer.bat: " + batPath;
+                Debug.LogError("[StellarNetSampleBuilder] " + info);
+                return false;
             }
 
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
@@ -29,43 +29,31 @@ namespace StellarNet.Lite.Editor
                 WorkingDirectory = Path.GetDirectoryName(batPath),
                 UseShellExecute = true
             });
-            Debug.Log("[StellarNetSampleBuilder] 已启动纯 C# (.NET 8) 控制台服务端窗口: " + batPath);
+            info = "已启动纯 C# (.NET 8) 控制台服务端: " + batPath;
+            Debug.Log("[StellarNetSampleBuilder] " + info);
+            return true;
         }
 
-        [MenuItem("StellarNetLite/Build Multi-Client Samples/1. Build SocialDemo (StateSync & Replay)", false, 501)]
-        public static void BuildSocialDemo()
+        public static bool BuildStateSyncDemo(out string outputExePath)
         {
-            BuildSampleBySceneName("SocialDemoBoot", "SocialDemo");
+            return BuildSampleBySceneName("StateSyncDemo", "StateSyncDemo", out outputExePath);
         }
 
-        [MenuItem("StellarNetLite/Build Multi-Client Samples/2. Build LockstepDemo (3D Humanoid Lockstep)", false, 502)]
-        public static void BuildLockstepDemo()
+        public static bool BuildLockstepDemo(out string outputExePath)
         {
-            BuildSampleBySceneName("LockstepDemo", "LockstepDemo");
+            return BuildSampleBySceneName("LockstepDemo", "LockstepDemo", out outputExePath);
         }
 
-        [MenuItem("StellarNetLite/Build Multi-Client Samples/3. Build HybridSyncDemo (HTTP + StateSync + Lockstep)", false, 503)]
-        public static void BuildHybridSyncDemo()
+        public static bool BuildSampleBySceneName(string sceneAssetName, string outputFolderName, out string exePath)
         {
-            BuildSampleBySceneName("HybridSyncDemo", "HybridSyncDemo");
-        }
-
-        [MenuItem("StellarNetLite/Build Multi-Client Samples/4. Build HttpWeakNetDemo (3D Avatar Shop & HTTP)", false, 504)]
-        public static void BuildHttpWeakNetDemo()
-        {
-            BuildSampleBySceneName("HttpWeakNetDemo", "HttpWeakNetDemo");
-        }
-
-        public static bool BuildSampleBySceneName(string sceneAssetName, string outputFolderName)
-        {
+            exePath = string.Empty;
             string scenePath = FindScenePath(sceneAssetName);
             if (string.IsNullOrEmpty(scenePath))
             {
-                Debug.LogError($"[StellarNetSampleBuilder] 未找到场景 '{sceneAssetName}.unity'，请先在 Package Manager 中导入对应 Sample。");
+                Debug.LogError($"[StellarNetSampleBuilder] 未找到场景 '{sceneAssetName}.unity'，请先导入对应 Sample。");
                 return false;
             }
 
-            // 多开联机友好设置：允许后台运行、窗口化 1280x720 可缩放
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 1280;
@@ -75,7 +63,7 @@ namespace StellarNet.Lite.Editor
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             string outputDir = Path.Combine(projectRoot, "Builds", outputFolderName);
             Directory.CreateDirectory(outputDir);
-            string exePath = Path.Combine(outputDir, outputFolderName + ".exe");
+            exePath = Path.Combine(outputDir, outputFolderName + ".exe");
 
             var options = new BuildPlayerOptions
             {
@@ -85,11 +73,10 @@ namespace StellarNet.Lite.Editor
                 options = BuildOptions.None
             };
 
-            Debug.Log($"[StellarNetSampleBuilder] 开始构建 {outputFolderName} -> {exePath} (Scene: {scenePath})");
             BuildReport report = BuildPipeline.BuildPlayer(options);
             if (report.summary.result == BuildResult.Succeeded)
             {
-                Debug.Log($"[StellarNetSampleBuilder] 构建成功! 输出: {exePath} ({report.summary.totalSize / (1024f * 1024f):F1} MB, 耗时 {report.summary.totalTime.TotalSeconds:F1}s)");
+                Debug.Log($"[StellarNetSampleBuilder] 构建成功: {exePath} ({report.summary.totalSize / (1024f * 1024f):F1} MB)");
                 return true;
             }
 
@@ -97,7 +84,7 @@ namespace StellarNet.Lite.Editor
             return false;
         }
 
-        private static string FindScenePath(string sceneName)
+        public static string FindScenePath(string sceneName)
         {
             string[] guids = AssetDatabase.FindAssets($"{sceneName} t:Scene");
             foreach (string g in guids)

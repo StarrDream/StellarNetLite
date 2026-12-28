@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: f45656b7900445fea19325c9a5c55086
+guid: d96f74fb8e094d61932fc98233e223fd
 ModelImporter:
   serializedVersion: 22200
   internalIDToNameTable: []
@@ -78,10 +78,10 @@ ModelImporter:
     blendShapeNormalImportMode: 1
     normalSmoothingSource: 0
   referencedClips:
-  - d932b4cbf7ec4ba89895219c309a5249
-  - 64655346edfd42309ee48bb7778176bf
-  - de60016e5bb44235993be68dde945fbd
-  - ca8a9b016aa54884ad3fc5922baf9bf5
+  - bf3ed2236bff4a598776a7e9e0fbb606
+  - befa81e46bb342529f4b379d9ccdb93d
+  - 1c6dcd29cf0a47bdbfd7b03fdc5fbd2d
+  - e00e4d9b5acd4f02bd3066851ff8e1d6
   importAnimation: 0
   humanDescription:
     serializedVersion: 3
