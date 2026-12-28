@@ -76,6 +76,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             public float BubbleHideAt;
             public byte LastAnim = 255;
             public float EmoteLockUntil;
+            public int LastActionFrame = -1;
         }
 
         private sealed class DeterministicBotState
@@ -102,6 +103,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
             public readonly List<DeterministicBotState> Bots = new List<DeterministicBotState>();
             public FixVec3 CoinPos { get; private set; }
             public int TotalCoins { get; private set; }
+            public int CurrentFrameId { get; private set; } = -1;
 
             private readonly DeterministicRandom _rng;
             private readonly Fix64 _playerSpeed = Fix64.FromInt(5);
@@ -161,6 +163,10 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
             public void StepFrame(LockstepFrameData frame, Fix64 fixedDeltaTime)
             {
+                CurrentFrameId = frame.FrameId;
+                // 每逻辑帧先清空动作事件，严格只响应本帧真实按下的 1/2 手动输入，避免跨帧残留或回放误触发
+                LastActions.Clear();
+
                 // 1. 应用所有真实玩家手动输入（绝对不自动操控玩家！）
                 for (int i = 0; i < frame.Inputs.Count; i++)
                 {
@@ -171,7 +177,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
                     var dir = new FixVec3(Fix64.FromRaw(inp.MoveXRaw), Fix64.Zero, Fix64.FromRaw(inp.MoveZRaw));
                     b.Velocity = (dir.SqrMagnitude.RawValue > 0L ? dir.Normalized : FixVec3.Zero) * _playerSpeed;
-                    LastActions[inp.PlayerId] = inp.ActionMask;
+                    if (inp.ActionMask != 0u) LastActions[inp.PlayerId] = inp.ActionMask;
                 }
 
                 // 2. 确定性更新全部自由行动 Bot（纯环境自由漫步与待机，不抢金币、不干扰闯关目标！）
@@ -218,7 +224,7 @@ namespace StellarNet.Lite.Samples.LockstepDemo
                     {
                         Scores[b.EntityId] = (Scores.TryGetValue(b.EntityId, out int s) ? s : 0) + 10;
                         TotalCoins++;
-                        LastActions[b.EntityId] = 1u; // 吃到金币挥手庆祝！
+                        // 拾取金币仅计分，不再冒用 1u 触发挥手打招呼气泡（避免未按 1/2 却出现互动动作）
                         RespawnCoin();
                         break;
                     }
@@ -1021,15 +1027,18 @@ namespace StellarNet.Lite.Samples.LockstepDemo
 
                 uint act = 0;
                 _sim.LastActions.TryGetValue(b.EntityId, out act);
-                if (act == 1u)
+                bool triggerNewAction = act != 0u && _sim.CurrentFrameId != v.LastActionFrame;
+                if (triggerNewAction && act == 1u)
                 {
+                    v.LastActionFrame = _sim.CurrentFrameId;
                     v.EmoteLockUntil = Time.time + 2.1f;
                     v.LastAnim = 255;
                     PlayVisualAnim(v, 2);
                     ShowVisualBubble(v, T("👋 你好!", "👋 Hi!"), 2.0f);
                 }
-                else if (act == 2u)
+                else if (triggerNewAction && act == 2u)
                 {
+                    v.LastActionFrame = _sim.CurrentFrameId;
                     v.EmoteLockUntil = Time.time + 2.8f;
                     v.LastAnim = 255;
                     PlayVisualAnim(v, 3);
