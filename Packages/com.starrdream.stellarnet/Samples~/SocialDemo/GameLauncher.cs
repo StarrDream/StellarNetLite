@@ -47,6 +47,7 @@ public class GameLauncher : MonoSingleton<GameLauncher>
         base.Awake();
         if (netMode != ENetMode.Server)
         {
+            SocialDemoLanguageBootstrap.EnsureInstalled();
             UIKit.Instance.Init();
         }
 

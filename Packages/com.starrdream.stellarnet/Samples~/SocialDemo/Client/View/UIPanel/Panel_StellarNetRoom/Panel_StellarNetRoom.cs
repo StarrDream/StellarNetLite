@@ -1,11 +1,10 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using StellarNet.UI;
 using StellarNet.Lite.Client.Components;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Shared.Protocol;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -17,12 +16,12 @@ public class Panel_StellarNetRoom : UIPanelBase
     /// <summary>
     /// 当前账号文本。
     /// </summary>
-    [SerializeField] private TMP_Text accountIdText;
+    [SerializeField] private Text accountIdText;
 
     /// <summary>
     /// 房间名称文本。
     /// </summary>
-    [SerializeField] private TMP_Text roomNameText;
+    [SerializeField] private Text roomNameText;
 
     /// <summary>
     /// 玩家列表父节点。

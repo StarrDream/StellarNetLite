@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using StellarNet.UI;
@@ -6,7 +6,6 @@ using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Protocol;
 using StellarNet.Lite.Shared.Infrastructure;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -30,7 +29,7 @@ public class Panel_StellarNetLobby : UIPanelBase
     /// <summary>
     /// 当前账号文本。
     /// </summary>
-    [Header("基础信息")] [SerializeField] private TMP_Text accountIdText;
+    [Header("基础信息")] [SerializeField] private Text accountIdText;
 
     /// <summary>
     /// 退出登录按钮。
@@ -96,7 +95,7 @@ public class Panel_StellarNetLobby : UIPanelBase
     /// <summary>
     /// 大厅聊天输入框。
     /// </summary>
-    [SerializeField] private TMP_InputField chatInput;
+    [SerializeField] private InputField chatInput;
 
     /// <summary>
     /// 发送大厅聊天按钮。

@@ -279,7 +279,7 @@ namespace StellarNet.Lite.Game.Client.Views
 
             if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null)
             {
-                var tmpInput = EventSystem.current.currentSelectedGameObject.GetComponent<TMPro.TMP_InputField>();
+                var tmpInput = EventSystem.current.currentSelectedGameObject.GetComponent<UnityEngine.UI.InputField>();
                 if (tmpInput != null && tmpInput.isFocused)
                 {
                     StopLocalMovementAndSync();

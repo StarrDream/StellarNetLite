@@ -5,7 +5,7 @@ All notable changes to **StellarNet Lite** are documented in this file.
 ## [2.0.0] - 2026-12-28
 
 ### Added
-- **UPM Distribution & Layered Assemblies**: Migrated repository to `Packages/com.starrdream.stellarnet` with `package.json`, 7 layered `.asmdef` assemblies, `Samples~` (SocialDemo / HttpWeakNetDemo / LockstepDemo), `ServerTemplate~`, and `Skills~`.
+- **UPM Distribution & Layered Assemblies**: Migrated repository to `Packages/com.starrdream.stellarnet` with `package.json`, 7 layered `.asmdef` assemblies, zero-TMP `Samples~` (`StellarNet2Showcase` / `HttpWeakNetDemo` / `LockstepDemo` / `SocialDemo`, all using built-in `UnityEngine.UI.Text` with one-click CN/EN language toggle and runnable `.unity` scenes), `ServerTemplate~`, and `Skills~`.
 - **Reverse Registration Hub**: Added `GeneratedRegistryHub` and upgraded `GeneratedRuntimeAccess`, `LiteProtocolScanner`, and `NetPrefabScanner` with `[RuntimeInitializeOnLoadMethod]` and `[ModuleInitializer]` hooks so read-only UPM packages work seamlessly with `Assets/StellarNetLiteGenerated`.
 - **Pure C# Core (`noEngineReferences: true`)**: Decoupled `StellarNet.Shared` and `StellarNet.Server` completely from `UnityEngine` via `StellarNetEnvironment`, `INetLogSink`, `MainThreadDispatcher`, and `NetVector3`/`NetQuaternion`. Dual-compiled `KcpTransportProvider`, `TcpTransportProvider`, and `UdpTransportProvider` for both Unity and `.NET 8`.
 - **In-Process Multi-Instance & Multi-Play**: Added `InMemoryNetworkSwitch`, `StellarNetServerContext`, `StellarNetClientContext`, `ClientEventBus`, `NetClient.UseScope`, and `EditorMultiPlayRunner` (`1 Server + N Clients` with simulated latency, jitter, and packet loss).

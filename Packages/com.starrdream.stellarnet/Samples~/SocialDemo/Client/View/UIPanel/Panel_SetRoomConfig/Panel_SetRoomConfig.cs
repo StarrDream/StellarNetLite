@@ -1,11 +1,10 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using StellarNet.UI;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Binders;
 using StellarNet.Lite.Shared.Protocol;
 using StellarNet.Lite.Shared.Infrastructure;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -17,7 +16,7 @@ public class Panel_SetRoomConfig : UIPanelBase
     /// <summary>
     /// 房间名输入框。
     /// </summary>
-    [Header("基础配置")] [SerializeField] private TMP_InputField roomNameIpt;
+    [Header("基础配置")] [SerializeField] private InputField roomNameIpt;
 
     /// <summary>
     /// 最大人数滑条。
@@ -27,13 +26,13 @@ public class Panel_SetRoomConfig : UIPanelBase
     /// <summary>
     /// 最大人数显示文本。
     /// </summary>
-    [SerializeField] private TMP_Text memberCountText;
+    [SerializeField] private Text memberCountText;
 
     /// <summary>
     /// 指定房间 Id 输入框。
     /// 留空时走普通建房。
     /// </summary>
-    [Header("高级配置 (可选)")] [SerializeField] private TMP_InputField customRoomIdIpt;
+    [Header("高级配置 (可选)")] [SerializeField] private InputField customRoomIdIpt;
 
     /// <summary>
     /// 是否启用录像录制。

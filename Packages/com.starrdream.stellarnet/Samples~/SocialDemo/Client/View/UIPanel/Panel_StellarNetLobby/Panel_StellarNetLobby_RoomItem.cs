@@ -1,9 +1,8 @@
-﻿using StellarNet.UI;
+using StellarNet.UI;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Protocol;
 using StellarNet.Lite.Shared.Infrastructure;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -20,12 +19,12 @@ public class Panel_StellarNetLobby_RoomItem : MonoBehaviour
     /// <summary>
     /// 房间名称文本。
     /// </summary>
-    [SerializeField] private TMP_Text roomNameText;
+    [SerializeField] private Text roomNameText;
 
     /// <summary>
     /// 房间详情文本。
     /// </summary>
-    [SerializeField] private TMP_Text roomInfoText;
+    [SerializeField] private Text roomInfoText;
 
     /// <summary>
     /// 加入房间按钮。

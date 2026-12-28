@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Protocol;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -14,7 +13,7 @@ public class Panel_StellarNetLobby_ReplayItem : MonoBehaviour
     /// <summary>
     /// 录像信息文本。
     /// </summary>
-    [SerializeField] private TMP_Text infoText;
+    [SerializeField] private Text infoText;
 
     /// <summary>
     /// 下载或播放按钮。
@@ -24,7 +23,7 @@ public class Panel_StellarNetLobby_ReplayItem : MonoBehaviour
     /// <summary>
     /// 按钮文案文本。
     /// </summary>
-    [SerializeField] private TMP_Text btnText;
+    [SerializeField] private Text btnText;
 
     /// <summary>
     /// 下载进度填充图。

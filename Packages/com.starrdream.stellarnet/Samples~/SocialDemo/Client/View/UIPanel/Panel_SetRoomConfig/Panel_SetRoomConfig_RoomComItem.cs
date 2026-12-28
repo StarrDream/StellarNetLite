@@ -1,4 +1,3 @@
-﻿using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -15,7 +14,7 @@ public class Panel_SetRoomConfig_RoomComItem : MonoBehaviour
     /// <summary>
     /// 房型名称文本。
     /// </summary>
-    [SerializeField] private TMP_Text comNameText;
+    [SerializeField] private Text comNameText;
 
     /// <summary>
     /// 对应模板在列表中的索引。

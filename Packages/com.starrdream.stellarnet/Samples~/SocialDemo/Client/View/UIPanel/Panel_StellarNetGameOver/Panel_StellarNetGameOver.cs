@@ -1,8 +1,7 @@
-﻿using StellarNet.UI;
+using StellarNet.UI;
 using StellarNet.Lite.Client.Components;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Shared.Protocol;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,13 +11,13 @@ using UnityEngine.UI;
 public class Panel_StellarNetGameOver : UIPanelBase
 {
     // 结算文本。
-    [SerializeField] private TMP_Text resultText;
+    [SerializeField] private Text resultText;
     [SerializeField] private Button leaveRoomBtn;
 
     [Header("录像重命名 (仅房主可见)")] [SerializeField]
     private GameObject renameGroup;
 
-    [SerializeField] private TMP_InputField renameIpt;
+    [SerializeField] private InputField renameIpt;
 
     // 最近一局的录像 Id，仅房主可重命名。
     private string _currentReplayId;

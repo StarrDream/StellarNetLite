@@ -1,4 +1,4 @@
-using TMPro;
+using UnityEngine.UI;
 using UnityEngine;
 
 /// <summary>
@@ -9,12 +9,12 @@ public class Panel_StellarNetRoom_MemberInfoItem : MonoBehaviour
     /// <summary>
     /// 成员显示名文本。
     /// </summary>
-    [SerializeField] private TMP_Text nameText;
+    [SerializeField] private Text nameText;
 
     /// <summary>
     /// 成员准备状态文本。
     /// </summary>
-    [SerializeField] private TMP_Text readyText;
+    [SerializeField] private Text readyText;
 
     /// <summary>
     /// 当前条目对应的账号 Id。

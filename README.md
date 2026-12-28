@@ -85,11 +85,12 @@ https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.s
 }
 ```
 
-### 导入官方示例
-安装完成后，在 Package Manager 中选中 **StellarNet Lite** -> 展开 **Samples** 即可按需一键 Import：
-- `SocialDemo (StateSync & Replay)`：完整房间流程、实体与动画状态同步、录像回放
-- `HttpWeakNetDemo (HTTP & DB)`：弱联网登录/商城购买、Token 鉴权、幂等防重与乐观锁落盘
-- `LockstepDemo (Fixed64 & Collision)`：Q32.32 定点数帧同步竞技场与双端实时 `StateHash` 校验
+### 导入官方示例（全零 TMP 依赖 · 内置 Text · 一键中英文切换）
+安装完成后，在 Package Manager 中选中 **StellarNet Lite** -> 展开 **Samples** 即可按需一键 Import，**无需导入 TextMeshPro 字体包即可直接打开场景运行**，所有示例均支持右上角一键切换 **中文 / EN**：
+- `StellarNet 2.0 All-in-One Showcase`（推荐首选）：打开 `Scenes/StellarNet2Showcase.unity` 一站式交互体验 2.0 全部五大核心模块（同进程 Multi-Play + 弱网滑条、HTTP 弱联网 + DB 乐观锁 CAS/批落盘、3D StateSync AOI/量化压缩/预测回滚、3D Fix64 双端帧同步碰撞/追帧/不同步检测、零断线热更新 V1↔V2 + 配置原子热重载）
+- `HttpWeakNetDemo (HTTP & DB)`：打开 `Scenes/HttpWeakNetDemo.unity`，独立体验弱联网登录、401 鉴权拦截、幂等键防重复扣费、CAS 乐观锁冲突与 `DirtyEntityFlusher` 异步落库
+- `LockstepDemo (Fixed64 & Collision)`：打开 `Scenes/LockstepDemo.unity`，独立体验 Q32.32 定点数 3D 碰撞竞技场、双端实时 `StateHash` 校验、100 帧极速追帧与作弊不同步告警
+- `SocialDemo (Full Room Flow & Replay)`：完整大厅/房间/聊天、实体与动画状态同步、录像回放全流程示例（已全面迁移至 Unity 内置 `Text` / `InputField`，零 TMP 依赖）
 
 ---
 

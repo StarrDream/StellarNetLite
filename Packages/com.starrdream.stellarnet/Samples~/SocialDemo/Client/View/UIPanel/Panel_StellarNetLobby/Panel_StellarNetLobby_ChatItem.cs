@@ -1,5 +1,5 @@
-﻿using System;
-using TMPro;
+using System;
+using UnityEngine.UI;
 using UnityEngine;
 using StellarNet.Lite.Shared.Protocol;
 
@@ -11,7 +11,7 @@ public class Panel_StellarNetLobby_ChatItem : MonoBehaviour
     /// <summary>
     /// 聊天内容文本。
     /// </summary>
-    [SerializeField] private TMP_Text contentText;
+    [SerializeField] private Text contentText;
 
     /// <summary>
     /// 按固定格式刷新聊天展示内容。

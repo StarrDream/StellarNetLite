@@ -12,19 +12,24 @@
   },
   "samples": [
     {
-      "displayName": "SocialDemo (StateSync & Replay)",
-      "description": "Complete room flow, entity/animation state sync, and replay sample.",
-      "path": "Samples~/SocialDemo"
+      "displayName": "StellarNet 2.0 All-in-One Showcase (Zero-TMP, CN/EN)",
+      "description": "Comprehensive zero-TMP interactive showcase covering all 5 core StellarNet 2.0 pillars: Multi-Play + Weak-Net, HTTP + DB CAS/Flusher, 3D StateSync AOI/Quantizer/Reconciliation, 3D Fix64 Lockstep + Catch-Up/Desync, and Zero-Disconnect Hotfix + Config Hot-Reload. Uses built-in Unity UI Text with one-click Chinese/English toggle.",
+      "path": "Samples~/StellarNet2Showcase"
     },
     {
-      "displayName": "HttpWeakNetDemo (HTTP & DB)",
-      "description": "Typed HTTP weak-network login/shop sample with token auth, idempotency, and optimistic-lock persistence.",
+      "displayName": "HttpWeakNetDemo (HTTP & DB, Zero-TMP, CN/EN)",
+      "description": "Standalone zero-TMP HTTP weak-network login/shop sample with Bearer auth, 401 guard, idempotency, CAS optimistic lock, DirtyEntityFlusher, and CN/EN switch.",
       "path": "Samples~/HttpWeakNetDemo"
     },
     {
-      "displayName": "LockstepDemo (Fixed64 & Collision)",
-      "description": "Deterministic Q32.32 fixed-point lockstep arena sample with real-time dual-client StateHash verification.",
+      "displayName": "LockstepDemo (Fixed64 & Collision, Zero-TMP, CN/EN)",
+      "description": "Standalone zero-TMP 3D Q32.32 fixed-point lockstep arena sample with dual-client StateHash verification, 100-frame catch-up, desync alarm, and CN/EN switch.",
       "path": "Samples~/LockstepDemo"
+    },
+    {
+      "displayName": "SocialDemo (Full Room Flow & Replay, Zero-TMP, CN/EN)",
+      "description": "Complete room lifecycle, lobby/chat, entity & animation state sync, and replay playback sample (migrated to built-in Unity UI Text with CN/EN switch).",
+      "path": "Samples~/SocialDemo"
     }
   ],
   "keywords": [

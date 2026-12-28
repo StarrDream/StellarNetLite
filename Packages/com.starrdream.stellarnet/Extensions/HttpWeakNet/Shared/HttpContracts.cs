@@ -24,7 +24,7 @@ namespace StellarNet.Lite.HttpWeakNet.Shared
     {
         public string Route { get; }
         public HttpMethodType Method { get; }
-        public bool AllowAnonymous { get; }
+        public bool AllowAnonymous { get; set; }
 
         public HttpRouteAttribute(string route, HttpMethodType method = HttpMethodType.Post, bool allowAnonymous = false)
         {

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using StellarNet.UI;
 using StellarNet.Lite.Client.Components;
 using StellarNet.Lite.Client.Core;
@@ -6,7 +6,6 @@ using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Game.Shared.Protocol;
 using StellarNet.Lite.Shared.ObjectSync;
 using StellarNet.Lite.Shared.Protocol;
-using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -20,7 +19,7 @@ public class Panel_SocialRoomView : UIPanelBase
     /// <summary>
     /// 聊天输入框。
     /// </summary>
-    [Header("UI 引用")] [SerializeField] private TMP_InputField chatInput;
+    [Header("UI 引用")] [SerializeField] private InputField chatInput;
 
     /// <summary>
     /// 发送聊天按钮。

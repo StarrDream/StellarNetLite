@@ -1,10 +1,9 @@
-﻿using StellarNet.UI;
+using StellarNet.UI;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Shared.Protocol;
 using StellarNet.Lite.Runtime;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -16,7 +15,7 @@ public class Panel_StellarNetLogin : UIPanelBase
     /// <summary>
     /// 账号输入框。
     /// </summary>
-    [SerializeField] private TMP_InputField accountIpt;
+    [SerializeField] private InputField accountIpt;
 
     /// <summary>
     /// 登录按钮。
@@ -26,7 +25,7 @@ public class Panel_StellarNetLogin : UIPanelBase
     /// <summary>
     /// 客户端连接状态文本。
     /// </summary>
-    [SerializeField] private TMP_Text loginStatusTxt;
+    [SerializeField] private Text loginStatusTxt;
 
     /// <summary>
     /// 重新启动客户端按钮。

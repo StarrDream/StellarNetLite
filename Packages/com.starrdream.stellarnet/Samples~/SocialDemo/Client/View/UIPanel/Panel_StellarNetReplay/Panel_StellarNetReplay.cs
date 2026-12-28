@@ -1,8 +1,7 @@
-﻿using StellarNet.UI;
+using StellarNet.UI;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
 using StellarNet.Lite.Shared.Infrastructure;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -14,7 +13,7 @@ public class Panel_StellarNetReplay : UIPanelBase
     /// <summary>
     /// 回放进度文本。
     /// </summary>
-    [SerializeField] private TMP_Text progressText;
+    [SerializeField] private Text progressText;
 
     /// <summary>
     /// 回放进度滑条。
@@ -29,7 +28,7 @@ public class Panel_StellarNetReplay : UIPanelBase
     /// <summary>
     /// 播放或暂停按钮文案。
     /// </summary>
-    [SerializeField] private TMP_Text playPauseBtnText;
+    [SerializeField] private Text playPauseBtnText;
 
     /// <summary>
     /// 重播按钮。
@@ -64,13 +63,13 @@ public class Panel_StellarNetReplay : UIPanelBase
     /// <summary>
     /// 当前倍速显示文本。
     /// </summary>
-    [SerializeField] private TMP_Text currentSpeedText;
+    [SerializeField] private Text currentSpeedText;
 
     /// <summary>
     /// 自定义倍速输入框。
     /// </summary>
     [Header("自定义倍速 (开发者/自由输入)")] [SerializeField]
-    private TMP_InputField customSpeedIpt;
+    private InputField customSpeedIpt;
 
     /// <summary>
     /// 应用自定义倍速按钮。

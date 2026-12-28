@@ -1,7 +1,6 @@
-﻿using StellarNet.UI;
+using StellarNet.UI;
 using StellarNet.Lite.Client.Core;
 using StellarNet.Lite.Client.Core.Events;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,7 +11,7 @@ public class Panel_GlobalNetMonitor : UIPanelBase
 {
     // 在线 RTT 显示区域。
     [Header("RTT 监控")] [SerializeField] private GameObject rttGroup;
-    [SerializeField] private TMP_Text rttText;
+    [SerializeField] private Text rttText;
 
     [Header("弱网阻断遮罩 (半透明)")] [SerializeField]
     private GameObject weakNetGroup;
@@ -20,7 +19,7 @@ public class Panel_GlobalNetMonitor : UIPanelBase
     [Header("断线挂起遮罩 (强遮罩)")] [SerializeField]
     private GameObject suspendGroup;
 
-    [SerializeField] private TMP_Text suspendTimeText;
+    [SerializeField] private Text suspendTimeText;
 
     // 自动重连超时后的决策区域。
     [Header("超时决断框")] [SerializeField] private GameObject timeoutGroup;
@@ -29,7 +28,7 @@ public class Panel_GlobalNetMonitor : UIPanelBase
 
     // 全局系统提示区域。
     [Header("系统提示框")] [SerializeField] private GameObject promptGroup;
-    [SerializeField] private TMP_Text promptText;
+    [SerializeField] private Text promptText;
     [SerializeField] private Button promptOkBtn;
 
     public override void OnInit()

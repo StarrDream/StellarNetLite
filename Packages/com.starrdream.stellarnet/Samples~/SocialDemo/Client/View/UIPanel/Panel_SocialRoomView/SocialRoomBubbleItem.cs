@@ -1,4 +1,4 @@
-﻿using TMPro;
+using UnityEngine.UI;
 using UnityEngine;
 
 /// <summary>
@@ -11,7 +11,7 @@ public class SocialRoomBubbleItem : MonoBehaviour
     /// </summary>
     [Header("UI 引用")]
     [Tooltip("用于显示聊天内容的文本组件")]
-    public TextMeshProUGUI contentText;
+    public Text contentText;
 
     /// <summary>
     /// 气泡剩余显示时间。
@@ -31,10 +31,10 @@ public class SocialRoomBubbleItem : MonoBehaviour
         // 先确保文本组件可用，再复用更新逻辑。
         if (contentText == null)
         {
-            contentText = GetComponentInChildren<TextMeshProUGUI>();
+            contentText = GetComponentInChildren<Text>();
             if (contentText == null)
             {
-                Debug.LogError($"[SocialRoomBubbleItem] 初始化失败: 预制体 {gameObject.name} 及其子节点缺失 TextMeshProUGUI 组件。");
+                Debug.LogError($"[SocialRoomBubbleItem] 初始化失败: 预制体 {gameObject.name} 及其子节点缺失 Text 组件。");
                 return;
             }
         }
