@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using StellarNet.Lite.Server.Infrastructure;
 using StellarNet.Lite.Shared.Infrastructure;
+using StellarNet.ServerHost.Infrastructure;
 
 namespace StellarNet.ServerHost
 {
@@ -20,6 +21,7 @@ namespace StellarNet.ServerHost
         private readonly StellarNetServerContext _serverContext;
         private readonly HotfixManager _hotfixManager;
         private readonly HotReloadableConfigStore<NetConfig> _configStore;
+        private readonly ServerMetricsRegistry _metrics;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly DateTime _startedUtc = DateTime.UtcNow;
         private Task _listenTask;
@@ -31,12 +33,15 @@ namespace StellarNet.ServerHost
             StellarNetServerContext serverContext,
             HotfixManager hotfixManager,
             HotReloadableConfigStore<NetConfig> configStore,
-            string bindHost = "127.0.0.1")
+            string bindHost = "127.0.0.1",
+            ServerMetricsRegistry metrics = null)
         {
-            Prefix = $"http://{bindHost}:{adminPort}/";
+            string hostPrefix = bindHost == "0.0.0.0" ? "+" : bindHost;
+            Prefix = $"http://{hostPrefix}:{adminPort}/";
             _serverContext = serverContext;
             _hotfixManager = hotfixManager;
             _configStore = configStore;
+            _metrics = metrics ?? new ServerMetricsRegistry();
             _listener.Prefixes.Add(Prefix);
         }
 
@@ -76,22 +81,46 @@ namespace StellarNet.ServerHost
 
             try
             {
+                if (method == "GET" && path == "/healthz")
+                {
+                    await WriteJsonAsync(ctx.Response, 200, new { status = "alive", uptimeSeconds = (int)_metrics.UptimeSeconds });
+                    return;
+                }
+
+                if (method == "GET" && path == "/readyz")
+                {
+                    bool ready = _metrics.IsReady;
+                    await WriteJsonAsync(ctx.Response, ready ? 200 : 503, new { status = ready ? "ready" : "draining" });
+                    return;
+                }
+
+                if (method == "GET" && path == "/metrics")
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(_metrics.ExportPrometheusText());
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "text/plain; version=0.0.4; charset=utf-8";
+                    ctx.Response.ContentLength64 = bytes.Length;
+                    await ctx.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
+                    ctx.Response.OutputStream.Close();
+                    return;
+                }
+
                 if (method == "GET" && (path == "/admin/status" || path == "/health"))
                 {
                     var payload = new
                     {
-                        status = "ok",
+                        status = _metrics.IsReady ? "ok" : "draining",
                         uptimeSeconds = (int)(DateTime.UtcNow - _startedUtc).TotalSeconds,
-                        serverName = _serverContext.Name,
-                        isRunning = _serverContext.IsRunning,
-                        sessionCount = _serverContext.App?.Sessions.Count ?? 0,
-                        roomCount = _serverContext.App?.Rooms.Count ?? 0,
-                        configVersion = _configStore.Version,
-                        configPort = _configStore.Current.Port,
-                        configTickRate = _configStore.Current.TickRate,
-                        hotfixVersion = _hotfixManager.CurrentVersion,
-                        hotfixGeneration = _hotfixManager.CurrentGeneration,
-                        previousAlcCollected = _hotfixManager.IsPreviousAlcCollected,
+                        serverName = _serverContext?.Name ?? "StellarNet-ProfileHost",
+                        isRunning = _serverContext?.IsRunning ?? true,
+                        sessionCount = _serverContext?.App?.Sessions.Count ?? (_metrics.OnlinePlayersProvider?.Invoke() ?? 0),
+                        roomCount = _serverContext?.App?.Rooms.Count ?? (_metrics.ActiveRoomsProvider?.Invoke() ?? 0),
+                        configVersion = _configStore?.Version ?? 0,
+                        configPort = _configStore?.Current.Port ?? 0,
+                        configTickRate = _configStore?.Current.TickRate ?? 0,
+                        hotfixVersion = _hotfixManager?.CurrentVersion ?? "N/A",
+                        hotfixGeneration = _hotfixManager?.CurrentGeneration ?? 0,
+                        previousAlcCollected = _hotfixManager?.IsPreviousAlcCollected ?? true,
                         managedMemoryMb = Math.Round(GC.GetTotalMemory(false) / (1024.0 * 1024.0), 2)
                     };
                     await WriteJsonAsync(ctx.Response, 200, payload);
@@ -112,6 +141,11 @@ namespace StellarNet.ServerHost
 
                 if (method == "POST" && path == "/admin/hotfix")
                 {
+                    if (_hotfixManager == null)
+                    {
+                        await WriteJsonAsync(ctx.Response, 400, new { success = false, error = "当前服务配置未启用 Core 热更模块 (--services core)" });
+                        return;
+                    }
                     HotfixSwapResult result;
                     string contentType = ctx.Request.ContentType ?? string.Empty;
                     if (contentType.Contains("application/octet-stream", StringComparison.OrdinalIgnoreCase))
@@ -141,7 +175,7 @@ namespace StellarNet.ServerHost
 
                 if (method == "POST" && path == "/admin/gc")
                 {
-                    bool unloaded = _hotfixManager.ForceCollectAndVerifyUnload();
+                    bool unloaded = _hotfixManager?.ForceCollectAndVerifyUnload() ?? true;
                     await WriteJsonAsync(ctx.Response, 200, new
                     {
                         success = true,

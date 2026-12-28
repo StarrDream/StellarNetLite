@@ -5,12 +5,14 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
+using StellarNet.Lite.Server.Security;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.StateSync.Server;
 using StellarNet.Lite.StateSync.Shared;
 using StellarNet.Lite.Transports.KCP;
 using StellarNet.Lite.Transports.TCP;
+using StellarNet.ServerHost.Infrastructure;
 
 namespace StellarNet.ServerHost.Samples.Hybrid
 {
@@ -87,6 +89,9 @@ namespace StellarNet.ServerHost.Samples.Hybrid
         private readonly Random _rng = new Random();
 
         private readonly SpatialGridAoi _aoi = new SpatialGridAoi(cellSize: 6f);
+        private readonly ConnectionRateLimiter _rateLimiter = new ConnectionRateLimiter(packetsPerSecond: 90, burstCapacity: 140, maxPacketBytes: 8192, strikesBeforeKick: 15);
+        private readonly MovementAntiCheatValidator _antiCheat = new MovementAntiCheatValidator(maxSpeedUnitsPerSec: 6.5f, toleranceMultiplier: 1.55f, teleportThresholdUnits: 4.5f, minX: -12f, maxX: 12f, minZ: -8f, maxZ: 8f);
+        private readonly ServerMetricsRegistry _metrics;
         private readonly List<int> _visibleScratch = new List<int>(64);
         private readonly Dictionary<int, PlazaEntity> _byConn = new Dictionary<int, PlazaEntity>();
         private readonly Dictionary<int, PlazaEntity> _byEntity = new Dictionary<int, PlazaEntity>();
@@ -101,12 +106,14 @@ namespace StellarNet.ServerHost.Samples.Hybrid
         private readonly Stopwatch _clock = Stopwatch.StartNew();
 
         public int OnlineCount { get { lock (_lock) return _byConn.Count; } }
+        public int BotCount { get { lock (_lock) return _bots.Count; } }
         public ushort Port => _port;
 
-        public HybridSyncConsoleServer(ushort port = 7785, bool useKcp = true)
+        public HybridSyncConsoleServer(ushort port = 7785, bool useKcp = true, ServerMetricsRegistry metrics = null)
         {
             _port = port;
             _useKcp = useKcp;
+            _metrics = metrics;
 
             if (useKcp)
             {
@@ -157,7 +164,9 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                     lastTickSec = nowSec;
                     nextTickMs = Math.Max(nextTickMs + stepMs, nowMs);
 
+                    double tickStartMs = _clock.Elapsed.TotalMilliseconds;
                     TickBotsAndBroadcast(dt, nowSec);
+                    _metrics?.RecordTickDurationMs(_clock.Elapsed.TotalMilliseconds - tickStartMs);
                 }
 
                 Thread.Sleep(5);
@@ -292,10 +301,10 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                 WaypointZ = (float)(_rng.NextDouble() * 7.0 - 3.5),
                 BotMoving = true,
                 BotNextDecisionSec = now + 3.0,
-                AnimState = 2,
-                BotEmoteUntilSec = now + 1.8,
-                BubbleText = "Hi!",
-                BubbleExpireSec = now + 2.0
+                AnimState = 1,
+                BotEmoteUntilSec = 0.0,
+                BubbleText = string.Empty,
+                BubbleExpireSec = 0.0
             };
             _bots.Add(bot);
             _byEntity[bot.EntityId] = bot;
@@ -333,10 +342,12 @@ namespace StellarNet.ServerHost.Samples.Hybrid
 
         private void OnDisconnected(int connId)
         {
+            _rateLimiter.RemoveConnection(connId);
             lock (_lock)
             {
                 if (_byConn.TryGetValue(connId, out PlazaEntity p))
                 {
+                    _antiCheat.RemoveEntity(p.EntityId);
                     _byConn.Remove(connId);
                     _byEntity.Remove(p.EntityId);
                     _aoi.RemoveEntity(p.EntityId);
@@ -346,6 +357,21 @@ namespace StellarNet.ServerHost.Samples.Hybrid
 
         private void OnReceive(int connId, Packet packet)
         {
+            _metrics?.RecordPacketIn();
+            RateLimitDecision rl = _rateLimiter.Evaluate(connId, Math.Max(1, packet.PayloadLength));
+            if (rl == RateLimitDecision.Drop)
+            {
+                _metrics?.RecordRateLimitDrop();
+                return;
+            }
+            if (rl == RateLimitDecision.Kick)
+            {
+                _metrics?.RecordRateLimitKick();
+                NetLogger.LogWarning("StateSyncPlaza", $"连接 {connId} 触发发包限流阈值，强制踢出");
+                try { _transport.DisconnectClient(connId); } catch { }
+                return;
+            }
+
             string json = packet.Payload != null && packet.PayloadLength > 0
                 ? Encoding.UTF8.GetString(packet.Payload, packet.PayloadOffset, packet.PayloadLength)
                 : string.Empty;
@@ -366,6 +392,7 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                     };
                     _byConn[connId] = p;
                     _byEntity[eid] = p;
+                    _antiCheat.SeedPosition(eid, p.Position.X, p.Position.Z, _clock.Elapsed.TotalSeconds);
                     _aoi.UpdateEntity(eid, p.Position);
                     Send(connId, MsgPlazaWelcome, new PlazaWelcomeDto { EntityId = eid, AoiRadius = 18f });
                     NetLogger.LogInfo("StateSyncPlaza", $"玩家 {p.Account} 进入广场 (EntityId={eid})");
@@ -375,9 +402,21 @@ namespace StellarNet.ServerHost.Samples.Hybrid
                     var mv = JsonConvert.DeserializeObject<PlazaMoveDto>(json);
                     if (mv != null)
                     {
-                        mp.Position = new NetVector3(mv.X, 0f, mv.Z);
-                        mp.VelX = mv.VelX;
-                        mp.VelZ = mv.VelZ;
+                        MoveValidationResult check = _antiCheat.ValidateMove(mp.EntityId, mv.X, mv.Z, _clock.Elapsed.TotalSeconds);
+                        if (!check.Accepted)
+                        {
+                            _metrics?.RecordAntiCheatViolation();
+                            NetLogger.LogWarning("StateSyncAntiCheat", $"Entity={mp.EntityId} ({mp.Account}) 移动校验异常: {check.Reason}");
+                            if (check.ShouldKick)
+                            {
+                                try { _transport.DisconnectClient(connId); } catch { }
+                                return;
+                            }
+                        }
+
+                        mp.Position = new NetVector3(check.CorrectedX, 0f, check.CorrectedZ);
+                        mp.VelX = check.Accepted ? mv.VelX : 0f;
+                        mp.VelZ = check.Accepted ? mv.VelZ : 0f;
                         mp.Yaw = mv.Yaw;
                         mp.AnimState = mv.AnimState;
                         if (!string.IsNullOrEmpty(mv.BubbleText))
@@ -416,6 +455,7 @@ namespace StellarNet.ServerHost.Samples.Hybrid
         {
             byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(dto));
             _transport.SendToClient(connId, new Packet(_seq++, msgId, NetScope.Global, string.Empty, bytes, bytes.Length));
+            _metrics?.RecordPacketOut();
         }
 
         public void Dispose()

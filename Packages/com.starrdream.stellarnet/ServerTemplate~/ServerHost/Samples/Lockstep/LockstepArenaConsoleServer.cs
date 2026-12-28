@@ -6,6 +6,7 @@ using System.Threading;
 using Newtonsoft.Json;
 using StellarNet.Lite.Lockstep.Server;
 using StellarNet.Lite.Lockstep.Shared;
+using StellarNet.Lite.Server.Security;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
 using StellarNet.Lite.Transports.KCP;
@@ -85,6 +86,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
         private readonly bool _useKcp;
         private readonly ushort _port;
         private readonly object _syncRoot = new object();
+        private readonly ConnectionRateLimiter _rateLimiter = new ConnectionRateLimiter(packetsPerSecond: 60, burstCapacity: 100, maxPacketBytes: 8192, strikesBeforeKick: 15);
 
         private readonly Dictionary<int, int> _connToPlayer = new Dictionary<int, int>();
         private readonly Dictionary<int, PlayerMeta> _roster = new Dictionary<int, PlayerMeta>();
@@ -257,6 +259,7 @@ namespace StellarNet.ServerHost.Samples.Lockstep
 
         private void OnClientDisconnected(int connId)
         {
+            _rateLimiter.RemoveConnection(connId);
             lock (_syncRoot)
             {
                 if (_connToPlayer.TryGetValue(connId, out int pid))
@@ -271,6 +274,15 @@ namespace StellarNet.ServerHost.Samples.Lockstep
 
         private void OnReceivePacket(int connId, Packet packet)
         {
+            RateLimitDecision rl = _rateLimiter.Evaluate(connId, Math.Max(1, packet.PayloadLength));
+            if (rl == RateLimitDecision.Drop) return;
+            if (rl == RateLimitDecision.Kick)
+            {
+                NetLogger.LogWarning("LockstepConsole", $"连接 {connId} 触发发包限流阈值，强制踢出");
+                try { _transport.DisconnectClient(connId); } catch { }
+                return;
+            }
+
             string json = packet.Payload != null && packet.PayloadLength > 0
                 ? Encoding.UTF8.GetString(packet.Payload, packet.PayloadOffset, packet.PayloadLength)
                 : string.Empty;

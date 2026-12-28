@@ -1,0 +1,58 @@
+# StellarNet Lite 2.0 生产级编排模板：服务端 + MySQL 8 + Prometheus 监控
+# 启动方式：docker compose -f Deploy/docker-compose.prod.yml up -d
+
+services:
+  stellarnet-server:
+    build:
+      context: ..
+      dockerfile: Deploy/Dockerfile
+    container_name: stellarnet-server
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      STELLARNET_SERVICES: "all"
+      STELLARNET_TRANSPORT: "kcp"
+    ports:
+      - "7777:7777/udp"
+      - "7780:7780/udp"
+      - "7785:7785/udp"
+      - "18080:18080/tcp"
+      - "18090:18090/tcp"
+    volumes:
+      - ./data:/app/Data
+      - ./logs:/app/Logs
+      - ./hotfix:/app/Hotfix
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    container_name: stellarnet-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: change_me_in_prod
+      MYSQL_DATABASE: stellarnet
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: stellarnet-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - stellarnet-server
+
+volumes:
+  mysql_data:

@@ -45,6 +45,7 @@ namespace StellarNet.ServerHost.Samples.Database
         public IRepository<PlayerAccountDoc> Accounts { get; }
         public MemoryCacheProvider Cache { get; }
         public DirtyEntityFlusher<PlayerAccountDoc> Flusher { get; }
+        public WriteBehindEntityStore<PlayerAccountDoc> SafeStore { get; }
 
         private DatabaseDemoService(IDatabaseProvider provider, int autoFlushSeconds)
         {
@@ -53,6 +54,10 @@ namespace StellarNet.ServerHost.Samples.Database
             Cache = new MemoryCacheProvider();
             Flusher = new DirtyEntityFlusher<PlayerAccountDoc>(
                 Accounts,
+                autoFlushInterval: TimeSpan.FromSeconds(Math.Max(5, autoFlushSeconds)));
+            SafeStore = new WriteBehindEntityStore<PlayerAccountDoc>(
+                Accounts,
+                lockStripes: 64,
                 autoFlushInterval: TimeSpan.FromSeconds(Math.Max(5, autoFlushSeconds)));
         }
 
@@ -109,36 +114,31 @@ namespace StellarNet.ServerHost.Samples.Database
         }
 
         /// <summary>
-        /// 乐观锁安全更新（CAS）：防止多请求并发扣款/刷道具，更新成功后同步刷新缓存。
+        /// 乐观锁安全更新（分段主键锁 + CAS 自动有限次重试）：防止多请求并发扣款/刷道具，更新成功后同步刷新缓存。
         /// </summary>
         public async Task<(bool Success, PlayerAccountDoc Doc, string Error)> UpdateWithCasAsync(
             string accountId,
             Func<PlayerAccountDoc, string> mutator,
             CancellationToken ct = default)
         {
-            // CAS 前直接读取数据库权威版本，避免陈旧缓存导致假成功
-            PlayerAccountDoc doc = await Accounts.GetAsync(accountId, ct).ConfigureAwait(false);
-            if (doc == null)
+            var res = await SafeStore.ExecuteCasWithRetryAsync(accountId, mutator, maxRetries: 5, ct: ct).ConfigureAwait(false);
+            if (!res.Success)
             {
-                return (false, null, "账号不存在");
+                return res;
             }
 
-            long expectedVersion = doc.Version;
-            string bizError = mutator(doc);
-            if (!string.IsNullOrEmpty(bizError))
-            {
-                return (false, doc, bizError);
-            }
+            await Cache.SetAsync("acc:" + res.Entity.Id, res.Entity, TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
+            return (true, res.Entity, string.Empty);
+        }
 
-            CasWriteResult cas = await Accounts.CompareAndSwapAsync(doc, expectedVersion, ct).ConfigureAwait(false);
-            if (!cas.Success)
-            {
-                return (false, doc, cas.Error);
-            }
-
-            doc.Version = cas.CurrentVersion;
-            await Cache.SetAsync("acc:" + doc.Id, doc, TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
-            return (true, doc, string.Empty);
+        /// <summary>
+        /// 优雅停服或运维手动触发全量脏数据落库，确保零数据丢失。
+        /// </summary>
+        public async Task<int> FlushAllPendingAsync(CancellationToken ct = default)
+        {
+            int a = await SafeStore.FlushAllAsync(ct).ConfigureAwait(false);
+            int b = await Flusher.FlushAllAsync(ct).ConfigureAwait(false);
+            return a + b;
         }
 
         /// <summary>
@@ -223,7 +223,8 @@ namespace StellarNet.ServerHost.Samples.Database
 
         public void Dispose()
         {
-            try { Flusher.FlushAllAsync().GetAwaiter().GetResult(); } catch { }
+            try { FlushAllPendingAsync().GetAwaiter().GetResult(); } catch { }
+            SafeStore.Dispose();
             Flusher.Dispose();
             Cache.Dispose();
             Provider.Dispose();

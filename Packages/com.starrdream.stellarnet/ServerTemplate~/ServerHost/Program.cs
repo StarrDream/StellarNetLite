@@ -1,13 +1,21 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
+using StellarNet.Lite.Lockstep.Shared.Math;
+using StellarNet.Lite.Lockstep.Shared.Physics;
 using StellarNet.Lite.Server.Infrastructure;
 using StellarNet.Lite.Server.Persistence;
 using StellarNet.Lite.Shared.Core;
 using StellarNet.Lite.Shared.Infrastructure;
+using StellarNet.Lite.Shared.Security;
+using StellarNet.Lite.StateSync.Server;
+using StellarNet.Lite.StateSync.Shared;
 using StellarNet.Lite.Transports.KCP;
 using StellarNet.Lite.Transports.TCP;
+using StellarNet.ServerHost.Infrastructure;
 using StellarNet.ServerHost.Samples.Database;
 using StellarNet.ServerHost.Samples.Http;
 using StellarNet.ServerHost.Samples.Hybrid;
@@ -28,6 +36,11 @@ namespace StellarNet.ServerHost
     {
         public static int Main(string[] args)
         {
+            if (args.Any(a => string.Equals(a, "--benchmark", StringComparison.OrdinalIgnoreCase)))
+            {
+                return RunProductionBenchmark();
+            }
+
             string transportName = GetArg(args, "--transport", "kcp").ToLowerInvariant();
             bool useKcp = transportName != "tcp";
             string servicesArg = GetArg(args, "--services", "all").ToLowerInvariant();
@@ -40,6 +53,7 @@ namespace StellarNet.ServerHost
             string hotfixDll = GetArg(args, "--hotfix-dll", Path.Combine(AppContext.BaseDirectory, "Hotfix", "StellarNet.ServerHotfix.dll"));
 
             int adminPort = ParseIntArg(args, "--admin-port", 18090);
+            string adminHost = GetArg(args, "--admin-host", "127.0.0.1");
             int httpPort = ParseIntArg(args, "--http-port", 18080);
             int lockstepPort = ParseIntArg(args, "--lockstep-port", 7780);
             int hybridPort = ParseIntArg(args, "--hybrid-port", 7785);
@@ -47,7 +61,14 @@ namespace StellarNet.ServerHost
             string dbOverride = GetArg(args, "--db", string.Empty).ToLowerInvariant();
 
             string dataDir = Path.Combine(AppContext.BaseDirectory, "Data");
+            string logDir = Path.Combine(AppContext.BaseDirectory, "Logs");
             Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(logDir);
+
+            // 0. 安装商用按天滚动文件日志 + 指标注册表
+            using var rollingLogSink = new RollingFileLogSink(logDir, maxFileBytes: 20L * 1024L * 1024L, retentionDays: 14, alsoWriteConsole: true);
+            NetLogger.SetSink(rollingLogSink);
+            var metrics = new ServerMetricsRegistry();
 
             StellarNetEnvironment.SetEnvironment(new DotNetRuntimeEnvironment(
                 streamingAssetsPath: configDir,
@@ -89,7 +110,6 @@ namespace StellarNet.ServerHost
                     ownsTransport: true);
 
                 hotfixManager = new HotfixManager(serverContext);
-                adminServer = new AdminHttpServer(adminPort, serverContext, hotfixManager, configStore);
 
                 configStore.OnReloaded += (newConfig, version) =>
                 {
@@ -113,8 +133,6 @@ namespace StellarNet.ServerHost
                         NetLogger.LogWarning("ServerHost", $"初始热更包加载失败: {initialHotfix.Error}");
                     }
                 }
-
-                adminServer.Start();
             }
 
             // 4. 按需启动各同步模式服务端 (HTTP 弱联网 / Lockstep 帧同步 / StateSync 状态同步)
@@ -135,18 +153,44 @@ namespace StellarNet.ServerHost
             HybridSyncConsoleServer stateSyncServer = null;
             if (enableStateSync)
             {
-                stateSyncServer = new HybridSyncConsoleServer((ushort)hybridPort, useKcp);
+                stateSyncServer = new HybridSyncConsoleServer((ushort)hybridPort, useKcp, metrics);
                 stateSyncServer.Start();
+            }
+
+            // 5. 绑定 Prometheus 指标采集器并启动运维/探针服务 (/metrics, /healthz, /readyz)
+            metrics.OnlinePlayersProvider = () => (serverContext?.App?.Sessions.Count ?? 0) + (stateSyncServer?.OnlineCount ?? 0);
+            metrics.ActiveBotsProvider = () => stateSyncServer?.BotCount ?? 0;
+            metrics.ActiveRoomsProvider = () => (serverContext?.App?.Rooms.Count ?? 0) + (lockstepServer != null ? 1 : 0) + (stateSyncServer != null ? 1 : 0);
+            metrics.PendingDirtyDbProvider = () => dbService.SafeStore.PendingDirtyCount;
+
+            if (adminPort > 0)
+            {
+                try
+                {
+                    adminServer = new AdminHttpServer(adminPort, serverContext, hotfixManager, configStore, adminHost, metrics);
+                    adminServer.Start();
+                }
+                catch (Exception ex)
+                {
+                    NetLogger.LogWarning("AdminHttpServer", $"运维/监控端口 {adminPort} 启动跳过（可能已被其他进程占用）: {ex.Message}");
+                }
             }
 
             using var exitSignal = new ManualResetEventSlim(false);
             Console.CancelKeyPress += (_, e) =>
             {
                 e.Cancel = true;
+                NetLogger.LogInfo("ServerHost", "收到 SIGINT 信号，进入优雅停服流程（拒绝新流量 -> 脏数据落库）...");
+                metrics.BeginDraining();
                 exitSignal.Set();
             };
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                metrics.BeginDraining();
+                try { dbService.FlushAllPendingAsync().GetAwaiter().GetResult(); } catch { }
+            };
 
-            PrintBanner(transportName, servicesArg, enableCore ? activeConfig.Port : (ushort)0, enableLockstep ? lockstepPort : 0, enableStateSync ? hybridPort : 0, enableHttp ? httpPort : 0, enableCore ? adminPort : 0, dbService.Provider.ProviderName);
+            PrintBanner(transportName, servicesArg, enableCore ? activeConfig.Port : (ushort)0, enableLockstep ? lockstepPort : 0, enableStateSync ? hybridPort : 0, enableHttp ? httpPort : 0, adminServer != null ? adminPort : 0, dbService.Provider.ProviderName);
 
             try
             {
@@ -161,6 +205,18 @@ namespace StellarNet.ServerHost
             }
             finally
             {
+                metrics.BeginDraining();
+                NetLogger.LogInfo("ServerHost", "正在优雅关闭纯 C# 控制台服务端并同步落盘所有 Write-Behind 脏数据...");
+                try
+                {
+                    int flushed = dbService.FlushAllPendingAsync().GetAwaiter().GetResult();
+                    NetLogger.LogInfo("ServerHost", $"优雅停服落库完成: FlushedEntities={flushed}");
+                }
+                catch (Exception ex)
+                {
+                    NetLogger.LogError("ServerHost", $"停服落库异常: {ex.Message}");
+                }
+
                 stateSyncServer?.Dispose();
                 lockstepServer?.Dispose();
                 httpDemoServer?.Dispose();
@@ -169,7 +225,77 @@ namespace StellarNet.ServerHost
                 serverContext?.Dispose();
             }
 
-            NetLogger.LogInfo("ServerHost", "正在优雅关闭纯 C# 控制台服务端并落盘所有脏数据...");
+            return 0;
+        }
+
+        /// <summary>
+        /// 内置压测基线模式 (--benchmark)：验证 500 并发实体 AOI + Lockstep Fix64 物理 + AES/HMAC 加密包吞吐。
+        /// </summary>
+        private static int RunProductionBenchmark()
+        {
+            Console.WriteLine("========== StellarNet 2.0 生产压测基线 (--benchmark) ==========");
+            var sw = Stopwatch.StartNew();
+
+            // 1. 500 并发实体 x 500 帧 SpatialGridAoi 裁剪压测
+            var aoi = new SpatialGridAoi(cellSize: 6f);
+            var visible = new List<int>(64);
+            var rng = new Random(42);
+            const int entities = 500;
+            const int ticks = 500;
+            var positions = new NetVector3[entities];
+            for (int i = 0; i < entities; i++)
+            {
+                positions[i] = new NetVector3((float)(rng.NextDouble() * 80 - 40), 0f, (float)(rng.NextDouble() * 80 - 40));
+                aoi.UpdateEntity(i + 1, positions[i]);
+            }
+
+            sw.Restart();
+            long totalVisibleMatches = 0;
+            for (int t = 0; t < ticks; t++)
+            {
+                for (int i = 0; i < entities; i++)
+                {
+                    positions[i] = new NetVector3(positions[i].X + 0.05f, 0f, positions[i].Z - 0.03f);
+                    aoi.UpdateEntity(i + 1, positions[i]);
+                }
+                aoi.QueryRadius(positions[t % entities], 15f, visible);
+                totalVisibleMatches += visible.Count;
+            }
+            sw.Stop();
+            Console.WriteLine($"[1/3 AOI 压测]      500 实体 x 500 Tick = {sw.ElapsedMilliseconds}ms ({sw.Elapsed.TotalMilliseconds / ticks:F3} ms/tick, avgVisible={totalVisibleMatches / (double)ticks:F1})");
+
+            // 2. 100 刚体 x 500 帧 Lockstep Fix64 确定性物理压测
+            var world = new DeterministicCollisionWorld { EnableWorldBounds = true };
+            for (int i = 1; i <= 100; i++)
+            {
+                world.AddBody(new LockstepBody
+                {
+                    EntityId = i,
+                    Position = new FixVec3(Fix64.FromInt((i % 10) * 3 - 15), Fix64.Zero, Fix64.FromInt((i / 10) * 3 - 15)),
+                    Velocity = new FixVec3(Fix64.FromMilli(1200), Fix64.Zero, Fix64.FromMilli(-900)),
+                    Radius = Fix64.Half
+                });
+            }
+            Fix64 dt = Fix64.FromMilli(50);
+            sw.Restart();
+            for (int t = 0; t < 500; t++) world.Step(dt);
+            ulong hash = world.ComputeStateHash();
+            sw.Stop();
+            Console.WriteLine($"[2/3 Fix64 物理]    100 刚体 x 500 帧   = {sw.ElapsedMilliseconds}ms ({sw.Elapsed.TotalMilliseconds / 500:F3} ms/frame, StateHash=0x{hash:X16})");
+
+            // 3. 10,000 次 AES-256 + HMAC-SHA256 认证加解密 + 25B 二进制编码吞吐
+            var cipher = new PacketCipher(PacketCipher.GenerateSessionKey());
+            byte[] binMove = BinarySyncCodec.EncodeStateMove(1.5f, -2.5f, 4.0f, 0f, 90f, 1);
+            sw.Restart();
+            for (int i = 0; i < 10000; i++)
+            {
+                byte[] enc = cipher.Encrypt(binMove);
+                if (!cipher.TryDecrypt(enc, out _, out string err)) throw new Exception(err);
+            }
+            sw.Stop();
+            Console.WriteLine($"[3/3 安全加密吞吐]  10,000 次加解密     = {sw.ElapsedMilliseconds}ms ({10000.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} ops/sec)");
+            Console.WriteLine($"[GC/内存基线]       ManagedHeap={GC.GetTotalMemory(false) / (1024.0 * 1024.0):F2} MB | Gen0={GC.CollectionCount(0)} Gen1={GC.CollectionCount(1)} Gen2={GC.CollectionCount(2)}");
+            Console.WriteLine("===============================================================");
             return 0;
         }
 
@@ -191,7 +317,7 @@ namespace StellarNet.ServerHost
             if (lockstepPort > 0) Console.WriteLine($"  [Lockstep]     {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepPort}   (3D Fix64 Stage-Clear Arena)");
             if (stateSyncPort > 0) Console.WriteLine($"  [StateSync]    {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{stateSyncPort}   (30Hz AOI + 28B + Velocity)");
             if (httpPort > 0) Console.WriteLine($"  [HTTP WeakNet] HTTP     : http://127.0.0.1:{httpPort}/api/demo/*");
-            if (adminPort > 0) Console.WriteLine($"  [Admin Hotfix] HTTP     : http://127.0.0.1:{adminPort}/admin/status");
+            if (adminPort > 0) Console.WriteLine($"  [Ops/Metrics]  HTTP     : http://127.0.0.1:{adminPort}/metrics  (/healthz, /readyz, /admin/status)");
             Console.WriteLine("----------------------------------------------------------------------");
             Console.WriteLine("  Commands: help | status | db-demo | leaderboard | reload-config | hotfix <dll> | quit");
             Console.WriteLine("======================================================================");

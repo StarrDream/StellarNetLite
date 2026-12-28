@@ -1,0 +1,26 @@
+# StellarNet Lite 2.0 Linux systemd 生产守护服务模板
+# 安装方式：
+#   sudo cp stellarnet-server.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now stellarnet-server
+
+[Unit]
+Description=StellarNet Lite 2.0 Game Server (.NET 8)
+After=network.target mysql.service mongod.service
+
+[Service]
+Type=simple
+User=stellar
+Group=stellar
+WorkingDirectory=/opt/stellarnet-server
+ExecStart=/usr/bin/dotnet /opt/stellarnet-server/StellarNet.ServerHost.dll --services all --transport kcp
+Restart=always
+RestartSec=3
+# 留足 30 秒让服务端在收到 SIGTERM 后完成优雅停服与 Write-Behind 脏数据落库
+KillSignal=SIGTERM
+TimeoutStopSec=30
+LimitNOFILE=65536
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
