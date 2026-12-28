@@ -38,18 +38,20 @@ namespace StellarNet.Lite.Editor.ControlCenter
             public string DefaultArgsJson;
         }
 
-        private static readonly Color BgTopbar = new Color(0.08f, 0.10f, 0.15f);
-        private static readonly Color BgCard = new Color(0.12f, 0.14f, 0.20f);
-        private static readonly Color BgCardInset = new Color(0.08f, 0.10f, 0.14f);
-        private static readonly Color BgPill = new Color(0.17f, 0.20f, 0.28f);
-        private static readonly Color BorderSubtle = new Color(0.22f, 0.26f, 0.35f);
-        private static readonly Color AccentBlue = new Color(0.24f, 0.56f, 0.98f);
-        private static readonly Color AccentGreen = new Color(0.14f, 0.72f, 0.46f);
-        private static readonly Color AccentAmber = new Color(0.90f, 0.58f, 0.14f);
-        private static readonly Color AccentPurple = new Color(0.56f, 0.38f, 0.96f);
-        private static readonly Color AccentRed = new Color(0.84f, 0.28f, 0.28f);
-        private static readonly Color TextPrimary = new Color(0.94f, 0.96f, 1.00f);
-        private static readonly Color TextMuted = new Color(0.62f, 0.68f, 0.78f);
+        private static readonly Color BgTopbar = new Color(0.114f, 0.114f, 0.129f);
+        private static readonly Color BgCard = new Color(0.125f, 0.125f, 0.141f);
+        private static readonly Color BgCardInset = new Color(0.102f, 0.102f, 0.114f);
+        private static readonly Color BgPill = new Color(0.169f, 0.169f, 0.188f);
+        private static readonly Color BorderSubtle = new Color(0.180f, 0.180f, 0.204f);
+        private static readonly Color AccentBlue = new Color(0.145f, 0.388f, 0.922f);
+        private static readonly Color AccentGreen = new Color(0.169f, 0.169f, 0.188f);
+        private static readonly Color AccentAmber = new Color(0.169f, 0.169f, 0.188f);
+        private static readonly Color AccentPurple = new Color(0.169f, 0.169f, 0.188f);
+        private static readonly Color AccentRed = new Color(0.28f, 0.14f, 0.15f);
+        private static readonly Color StatusOkDot = new Color(0.133f, 0.773f, 0.369f);
+        private static readonly Color StatusErrDot = new Color(0.863f, 0.149f, 0.149f);
+        private static readonly Color TextPrimary = new Color(0.957f, 0.957f, 0.965f);
+        private static readonly Color TextMuted = new Color(0.631f, 0.631f, 0.667f);
 
         private static readonly ToolCatalogEntry[] Catalog =
         {
@@ -158,9 +160,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             bar.style.backgroundColor = BgTopbar;
             bar.style.borderTopLeftRadius = bar.style.borderTopRightRadius = bar.style.borderBottomLeftRadius = bar.style.borderBottomRightRadius = 10f;
             bar.style.borderTopWidth = bar.style.borderBottomWidth = bar.style.borderLeftWidth = bar.style.borderRightWidth = 1f;
-            bar.style.borderTopColor = bar.style.borderBottomColor = bar.style.borderLeftColor = bar.style.borderRightColor = running
-                ? new Color(0.14f, 0.56f, 0.38f, 0.7f)
-                : new Color(0.65f, 0.24f, 0.24f, 0.7f);
+            bar.style.borderTopColor = bar.style.borderBottomColor = bar.style.borderLeftColor = bar.style.borderRightColor = BorderSubtle;
             bar.style.paddingTop = 10f;
             bar.style.paddingBottom = 10f;
             bar.style.paddingLeft = 14f;
@@ -174,14 +174,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
             dot.style.width = 10f;
             dot.style.height = 10f;
             dot.style.borderTopLeftRadius = dot.style.borderTopRightRadius = dot.style.borderBottomLeftRadius = dot.style.borderBottomRightRadius = 5f;
-            dot.style.backgroundColor = running ? AccentGreen : AccentRed;
+            dot.style.backgroundColor = running ? StatusOkDot : StatusErrDot;
             dot.style.marginRight = 8f;
             left.Add(dot);
 
             var statusLbl = new Label(running ? T("MCP 运行中", "RUNNING") : T("MCP 已停止", "STOPPED"));
             statusLbl.style.fontSize = 13f;
             statusLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
-            statusLbl.style.color = running ? new Color(0.45f, 0.95f, 0.68f) : new Color(0.98f, 0.52f, 0.50f);
+            statusLbl.style.color = TextPrimary;
             statusLbl.style.marginRight = 8f;
             left.Add(statusLbl);
 
@@ -527,7 +527,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             }
             else if (!entry.IsWrite)
             {
-                actions.Add(CreateSmallButton(T("▶ 试跑", "▶ Run"), AccentGreen, () =>
+                actions.Add(CreateSmallButton(T("试跑", "Run"), AccentBlue, () =>
                 {
                     var res = StellarNetMcpServer.InvokeToolForEditorUi(entry.Name, entry.DefaultArgsJson);
                     _lastTestTitle = $"{entry.Name} ({res.ElapsedMs}ms)";
@@ -1031,7 +1031,8 @@ namespace StellarNet.Lite.Editor.ControlCenter
             btn.style.color = Color.white;
             btn.style.fontSize = 11.5f;
             btn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            btn.style.borderTopWidth = btn.style.borderBottomWidth = btn.style.borderLeftWidth = btn.style.borderRightWidth = 0f;
+            btn.style.borderTopWidth = btn.style.borderBottomWidth = btn.style.borderLeftWidth = btn.style.borderRightWidth = 1f;
+            btn.style.borderTopColor = btn.style.borderBottomColor = btn.style.borderLeftColor = btn.style.borderRightColor = new Color(0.245f, 0.245f, 0.275f);
             btn.style.borderTopLeftRadius = btn.style.borderTopRightRadius = btn.style.borderBottomLeftRadius = btn.style.borderBottomRightRadius = 5f;
             return btn;
         }

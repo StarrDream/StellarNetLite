@@ -12,8 +12,9 @@ namespace StellarNet.Lite.Editor
     /// </summary>
     public static class StellarNetSampleBuilder
     {
-        public static bool LaunchPureCSharpConsoleServer(out string info, string servicesProfile = "all", string transport = "kcp")
+        public static bool LaunchPureCSharpConsoleServer(out string info, string servicesProfile = null, string transport = null)
         {
+            var prof = ServerExport.ServerExporter.LoadProjectServerProfile();
             string pkgRoot = ServerExport.ServerExporter.ResolvePackageRootPath();
             string batPath = Path.Combine(pkgRoot, "ServerTemplate~", "RunServer.bat");
             if (!File.Exists(batPath))
@@ -23,10 +24,11 @@ namespace StellarNet.Lite.Editor
                 return false;
             }
 
-            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? "all" : servicesProfile.Trim();
-            string projCfgDir = Path.Combine(Application.streamingAssetsPath, "NetConfig");
+            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? prof.BuildServicesArgument() : servicesProfile.Trim();
+            string tr = string.IsNullOrWhiteSpace(transport) ? prof.Transport : transport.Trim();
+            string projCfgDir = ServerExport.ServerExporter.ProjectNetConfigDir;
             string cfgArg = Directory.Exists(projCfgDir) ? $" --config-dir \"{projCfgDir}\"" : string.Empty;
-            string args = $"--transport {transport} --services {profile}{cfgArg}";
+            string args = $"--transport {tr} --services {profile}{cfgArg}";
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = batPath,
@@ -34,13 +36,13 @@ namespace StellarNet.Lite.Editor
                 WorkingDirectory = Path.GetDirectoryName(batPath),
                 UseShellExecute = true
             });
-            info = $"已按需启动纯 C# 控制台服务端 ({args})";
+            info = $"已按配置启动纯 C# 控制台服务端 ({args})";
             Debug.Log("[StellarNetSampleBuilder] " + info);
             return true;
         }
 
         /// <summary>
-        /// 按需构建独立纯 C# (.NET 8) 控制台服务端可执行程序（自动包含项目业务纯 C# 代码与静态注册表，支持 portable / win-x64 / linux-x64）。
+        /// 按配置中心 (server_profile.json / netconfig.json / database_config.json) 裁剪导出并构建独立 .NET 8 服务端发布包。
         /// </summary>
         public static bool BuildOnDemandConsoleServer(string outputDir, string servicesProfile, string transport, out string message)
         {
@@ -49,9 +51,18 @@ namespace StellarNet.Lite.Editor
             return BuildOnDemandConsoleServer(opts, servicesProfile, transport, out message);
         }
 
+        public static bool BuildOnDemandConsoleServer(ServerExport.ServerExportOptions options, out string message)
+        {
+            var prof = ServerExport.ServerExporter.LoadProjectServerProfile();
+            return BuildOnDemandConsoleServer(options, prof.BuildServicesArgument(), prof.Transport, out message);
+        }
+
         public static bool BuildOnDemandConsoleServer(ServerExport.ServerExportOptions options, string servicesProfile, string transport, out string message)
         {
-            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? "all" : servicesProfile.Trim();
+            var prof = ServerExport.ServerExporter.LoadProjectServerProfile();
+            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? prof.BuildServicesArgument() : servicesProfile.Trim();
+            string tr = string.IsNullOrWhiteSpace(transport) ? prof.Transport : transport.Trim();
+
             ServerExport.ServerExportResult exp = ServerExport.ServerExporter.ExportServerProject(options);
             if (!exp.Success)
             {
@@ -92,17 +103,17 @@ namespace StellarNet.Lite.Editor
 
                 string startBat = Path.Combine(publishDir, "StartServer.bat");
                 string launchCmd = rid == "win-x64"
-                    ? $"\"%~dp0StellarNet.ServerHost.exe\" --transport {transport} --services {profile} --config-dir \"%~dp0..\\..\\Config\" %*"
-                    : $"dotnet \"%~dp0StellarNet.ServerHost.dll\" --transport {transport} --services {profile} --config-dir \"%~dp0..\\..\\Config\" %*";
+                    ? "\"%~dp0StellarNet.ServerHost.exe\" --config-dir \"%~dp0..\\..\\Config\" %*"
+                    : "dotnet \"%~dp0StellarNet.ServerHost.dll\" --config-dir \"%~dp0..\\..\\Config\" %*";
                 File.WriteAllText(startBat, $"@echo off\r\nchcp 65001 >nul\r\n{launchCmd}\r\npause\r\n", new System.Text.UTF8Encoding(false));
 
                 string startSh = Path.Combine(publishDir, "start-server.sh");
                 string shCmd = rid == "linux-x64"
-                    ? $"\"$(dirname \"$0\")/StellarNet.ServerHost\" --transport {transport} --services {profile} --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\""
-                    : $"dotnet \"$(dirname \"$0\")/StellarNet.ServerHost.dll\" --transport {transport} --services {profile} --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\"";
+                    ? "\"$(dirname \"$0\")/StellarNet.ServerHost\" --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\""
+                    : "dotnet \"$(dirname \"$0\")/StellarNet.ServerHost.dll\" --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\"";
                 File.WriteAllText(startSh, $"#!/usr/bin/env sh\nset -e\n{shCmd}\n", new System.Text.UTF8Encoding(false));
 
-                message = $"构建成功 ({rid}, services={profile}, 业务文件 {exp.ExportedBusinessFiles} 个, 注册表 {exp.ExportedGeneratedFiles} 个): {publishDir}";
+                message = $"构建成功 ({prof.Preset} · {rid} · {tr.ToUpperInvariant()} · 扩展[{string.Join(",", exp.IncludedExtensions)}]): {publishDir}";
                 Debug.Log("[StellarNetSampleBuilder] " + message);
                 return true;
             }

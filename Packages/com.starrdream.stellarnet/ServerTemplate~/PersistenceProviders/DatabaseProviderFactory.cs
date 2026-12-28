@@ -5,19 +5,26 @@ namespace StellarNet.ServerHost.Persistence
 {
     /// <summary>
     /// 服务端数据库提供者工厂。
-    /// 根据 DatabaseConfig 统一创建 InMemory / MySQL / MongoDB 实例。
+    /// 支持按导出配置物理裁剪 MySQL / MongoDB 驱动，未启用对应驱动时零 NuGet 依赖。
     /// </summary>
     public static class DatabaseProviderFactory
     {
         public static IDatabaseProvider Create(DatabaseConfig config)
         {
             DatabaseConfig effective = config ?? new DatabaseConfig();
-            return effective.Provider switch
+            switch (effective.Provider)
             {
-                DatabaseProviderType.MySql => new MySqlDatabaseProvider(effective),
-                DatabaseProviderType.MongoDb => new MongoDbDatabaseProvider(effective),
-                _ => new InMemoryDatabaseProvider(effective.LocalJsonDirectory)
-            };
+#if !STELLARNET_NO_MYSQL
+                case DatabaseProviderType.MySql:
+                    return new MySqlDatabaseProvider(effective);
+#endif
+#if !STELLARNET_NO_MONGODB
+                case DatabaseProviderType.MongoDb:
+                    return new MongoDbDatabaseProvider(effective);
+#endif
+                default:
+                    return new InMemoryDatabaseProvider(effective.LocalJsonDirectory);
+            }
         }
     }
 }

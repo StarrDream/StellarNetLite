@@ -6,6 +6,8 @@ using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
+using Newtonsoft.Json;
+using StellarNet.Lite.Server.Persistence;
 using StellarNet.Lite.Shared.Infrastructure;
 using UnityEditor;
 using UnityEngine;
@@ -19,7 +21,7 @@ namespace StellarNet.Lite.Editor.ServerExport
     }
 
     /// <summary>
-    /// 正式项目服务端导出配置（支持持久化在 EditorPrefs，按工程独立记忆）。
+    /// 服务端导出目录与业务源码配置（服务模块、端口、传输协议、数据库均以配置中心 JSON 为单一事实来源，不在此重复配置）。
     /// </summary>
     [Serializable]
     public sealed class ServerExportOptions
@@ -55,9 +57,6 @@ namespace StellarNet.Lite.Editor.ServerExport
         }
     }
 
-    /// <summary>
-    /// 服务端导出结果。
-    /// </summary>
     public sealed class ServerExportResult
     {
         public bool Success;
@@ -66,15 +65,21 @@ namespace StellarNet.Lite.Editor.ServerExport
         public int ExportedBusinessFiles;
         public int ExportedGeneratedFiles;
         public int SkippedUnityFiles;
+        public List<string> IncludedExtensions = new List<string>();
+    }
+
+    public sealed class HotfixBuildResult
+    {
+        public bool Success;
+        public string DllPath;
+        public string VersionedDllPath;
+        public string ConsoleCommand;
+        public string Message;
     }
 
     /// <summary>
-    /// .NET 8 独立无头服务端导出器与热更编译推送工具。
-    /// 完整打包：
-    /// 1) UPM 包纯 C# 核心 Runtime (Shared/Server/Transports) + Extensions (HttpWeakNet/StateSync/Lockstep)
-    /// 2) ServerHost + ServerHotfix + PersistenceProviders + Deploy (Dockerfile / docker-compose / systemd)
-    /// 3) 当前 Unity 工程的纯 C# 业务代码（自动跳过含 UnityEngine/MonoBehaviour 的客户端文件）与静态协议/模块注册表
-    /// 4) 当前 Unity 工程的网络配置 (netconfig.json) 与数据库配置 (database_config.json)
+    /// 按配置中心 (server_profile.json / netconfig.json / database_config.json) 执行物理裁剪导出的 .NET 8 服务端导出器。
+    /// 例：配置为「仅帧同步」时，仅导出与编译 Lockstep 扩展及必要核心，物理剔除 StateSync / ObjectSync / HTTP / Demo 与未使用的数据库驱动包。
     /// </summary>
     public static class ServerExporter
     {
@@ -86,29 +91,55 @@ namespace StellarNet.Lite.Editor.ServerExport
             "AutoRuntimeFeatureRegistry.cs"
         };
 
-        public static void ExportWithFolderPicker()
+        public static string ProjectNetConfigDir => Path.Combine(Application.streamingAssetsPath, "NetConfig");
+
+        public static ServerProfileConfig LoadProjectServerProfile()
         {
-            var opts = ServerExportOptions.LoadSaved();
-            string selected = EditorUtility.SaveFolderPanel("选择 .NET 8 无头服务端导出目录", opts.OutputDirectory, "StellarNetServer");
-            if (string.IsNullOrEmpty(selected)) return;
-
-            opts.OutputDirectory = selected;
-            opts.Save();
-
-            ServerExportResult result = ExportServerProject(opts);
-            if (result.Success)
+            string projDir = ProjectNetConfigDir;
+            string projFile = Path.Combine(projDir, ServerProfileConfig.ConfigFileName);
+            if (File.Exists(projFile))
             {
-                EditorUtility.DisplayDialog("导出成功", $"{result.Message}\n\n可执行:\ndotnet run --project ServerHost/StellarNet.ServerHost.csproj", "确定");
+                return ServerProfileConfig.LoadFromDirectory(projDir);
             }
-            else
-            {
-                EditorUtility.DisplayDialog("导出失败", result.Message, "确定");
-            }
+            return new ServerProfileConfig();
         }
 
-        /// <summary>
-        /// 使用默认/已保存业务配置导出独立 .NET 8 服务端工程目录（兼容旧调用与 MCP）。
-        /// </summary>
+        public static void SaveProjectServerProfile(ServerProfileConfig profile)
+        {
+            if (profile == null) return;
+            profile.SaveToDirectory(ProjectNetConfigDir);
+            AssetDatabase.Refresh();
+        }
+
+        public static DatabaseConfig LoadProjectDatabaseConfig()
+        {
+            string path = ResolveProjectDatabaseConfigPath(forWrite: false);
+            if (File.Exists(path))
+            {
+                try { return JsonConvert.DeserializeObject<DatabaseConfig>(File.ReadAllText(path)) ?? new DatabaseConfig(); }
+                catch { }
+            }
+            return new DatabaseConfig();
+        }
+
+        public static void SaveProjectDatabaseConfig(DatabaseConfig cfg)
+        {
+            if (cfg == null) return;
+            string writePath = ResolveProjectDatabaseConfigPath(forWrite: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(writePath));
+            File.WriteAllText(writePath, JsonConvert.SerializeObject(cfg, Formatting.Indented), new UTF8Encoding(false));
+            AssetDatabase.Refresh();
+        }
+
+        public static string ResolveProjectDatabaseConfigPath(bool forWrite)
+        {
+            string projectDbPath = Path.Combine(ProjectNetConfigDir, "database_config.json");
+            if (forWrite || File.Exists(projectDbPath)) return projectDbPath;
+
+            string templateDbPath = Path.Combine(ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
+            return File.Exists(templateDbPath) ? templateDbPath : projectDbPath;
+        }
+
         public static ServerExportResult ExportServerProject(string outputDirectory)
         {
             var opts = ServerExportOptions.LoadSaved();
@@ -117,7 +148,7 @@ namespace StellarNet.Lite.Editor.ServerExport
         }
 
         /// <summary>
-        /// 按完整选项导出独立可编译、可 Docker 部署的 .NET 8 服务端工程目录。
+        /// 按配置中心单一事实来源执行物理裁剪导出。
         /// </summary>
         public static ServerExportResult ExportServerProject(ServerExportOptions options)
         {
@@ -138,48 +169,58 @@ namespace StellarNet.Lite.Editor.ServerExport
                 return new ServerExportResult { Success = false, Message = $"未找到服务端模板目录: {templateRoot}" };
             }
 
+            ServerProfileConfig profile = LoadProjectServerProfile();
+            DatabaseConfig dbConfig = LoadProjectDatabaseConfig();
+
             try
             {
                 string destRoot = Path.GetFullPath(options.OutputDirectory);
                 Directory.CreateDirectory(destRoot);
 
-                // 1. 拷贝纯 C# 运行时源码（Shared / Server / Transports）
+                // 清理旧的裁剪目录，确保切换模式（如全栈 -> 仅帧同步）不残留多余源码
+                TryDeleteDir(Path.Combine(destRoot, "Extensions"));
+                TryDeleteDir(Path.Combine(destRoot, "ServerHost", "Samples"));
+                TryDeleteDir(Path.Combine(destRoot, "ServerHost", "GameBusiness"));
+                TryDeleteDir(Path.Combine(destRoot, "ServerHost", "GameGenerated"));
+                TryDeleteDir(Path.Combine(destRoot, "ServerHotfix", "GameBusiness"));
+
+                // 1. 拷贝纯 C# 运行时核心（Shared / Server / Transports）
                 string destRuntime = Path.Combine(destRoot, "Runtime");
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Shared"), Path.Combine(destRuntime, "Shared"));
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Server"), Path.Combine(destRuntime, "Server"));
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Transports"), Path.Combine(destRuntime, "Transports"));
 
-                // 2. 拷贝全部扩展的服务端与共享纯 C# 源码
+                // 2. 按配置物理裁剪拷贝选中的 Extensions（只导出需要的扩展！）
                 string destExt = Path.Combine(destRoot, "Extensions");
-                CopyExtensionServerAndShared(packageRoot, destExt, "DefaultGameFlow");
-                CopyExtensionServerAndShared(packageRoot, destExt, "HttpWeakNet");
-                CopyExtensionServerAndShared(packageRoot, destExt, "StateSync");
-                CopyExtensionServerAndShared(packageRoot, destExt, "Lockstep");
-                CopyExtensionServerAndShared(packageRoot, destExt, "NetworkMonitoring");
-                CopyExtensionServerAndShared(packageRoot, destExt, "ObjectSync");
-                CopyExtensionServerAndShared(packageRoot, destExt, "Replay");
-                CopyExtensionServerAndShared(packageRoot, destExt, "RoomFlow");
+                var includedExtensions = new List<string>();
+                void CopyIfEnabled(bool enabled, string extName)
+                {
+                    if (!enabled) return;
+                    CopyExtensionServerAndShared(packageRoot, destExt, extName);
+                    includedExtensions.Add(extName);
+                }
 
-                // 3. 拷贝 ServerHost、ServerHotfix、PersistenceProviders、Dockerfile
-                CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHost"), Path.Combine(destRoot, "ServerHost"));
+                CopyIfEnabled(profile.EnableLockstep, "Lockstep");
+                CopyIfEnabled(profile.EnableStateSync, "StateSync");
+                CopyIfEnabled(profile.EnableHttpWeakNet, "HttpWeakNet");
+                CopyIfEnabled(profile.EnableDefaultGameFlow, "DefaultGameFlow");
+                CopyIfEnabled(profile.EnableRoomFlow, "RoomFlow");
+                CopyIfEnabled(profile.EnableObjectSync, "ObjectSync");
+                CopyIfEnabled(profile.EnableReplay, "Replay");
+                CopyIfEnabled(profile.EnableNetworkMonitoring, "NetworkMonitoring");
+
+                // 3. 拷贝 ServerHost 框架（按 IncludeDemoServers 物理裁剪 Samples 目录）
+                CopyServerHostPruned(Path.Combine(templateRoot, "ServerHost"), Path.Combine(destRoot, "ServerHost"), profile);
                 CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHotfix"), Path.Combine(destRoot, "ServerHotfix"));
-                CopyDirectoryFiltered(Path.Combine(templateRoot, "PersistenceProviders"), Path.Combine(destRoot, "PersistenceProviders"));
+
+                // 4. 拷贝数据库驱动（按 DatabaseConfig 裁剪未使用的 MySQL / MongoDB 源码）
+                CopyPersistenceProvidersPruned(Path.Combine(templateRoot, "PersistenceProviders"), Path.Combine(destRoot, "PersistenceProviders"), dbConfig.Provider);
 
                 string dockerSrc = Path.Combine(templateRoot, "Dockerfile");
-                if (File.Exists(dockerSrc))
-                {
-                    File.Copy(dockerSrc, Path.Combine(destRoot, "Dockerfile"), true);
-                }
+                if (File.Exists(dockerSrc)) File.Copy(dockerSrc, Path.Combine(destRoot, "Dockerfile"), true);
 
-                // 4. 重写导出后的 ServerHost.csproj 与 ServerHotfix.csproj 相对路径与服务端条件编译宏
-                string exportedHostCsproj = Path.Combine(destRoot, "ServerHost", "StellarNet.ServerHost.csproj");
-                if (File.Exists(exportedHostCsproj))
-                {
-                    string csprojText = File.ReadAllText(exportedHostCsproj, Encoding.UTF8);
-                    csprojText = csprojText.Replace(@"..\..\Runtime\", @"..\Runtime\");
-                    csprojText = csprojText.Replace(@"..\..\Extensions\", @"..\Extensions\");
-                    File.WriteAllText(exportedHostCsproj, csprojText, new UTF8Encoding(false));
-                }
+                // 5. 动态生成精准裁剪后的 StellarNet.ServerHost.csproj（只包含选中扩展与数据库 NuGet！）
+                WritePrunedServerHostCsproj(Path.Combine(destRoot, "ServerHost", "StellarNet.ServerHost.csproj"), profile, dbConfig.Provider, includedExtensions);
 
                 string exportedHotfixCsproj = Path.Combine(destRoot, "ServerHotfix", "StellarNet.ServerHotfix.csproj");
                 if (File.Exists(exportedHotfixCsproj))
@@ -194,14 +235,9 @@ namespace StellarNet.Lite.Editor.ServerExport
                     }
                 }
 
-                // 5. 自动导出当前 Unity 工程的纯 C# 业务代码 + 静态生成服务端注册表
+                // 6. 拷贝当前 Unity 工程的纯 C# 业务代码
                 string businessRootName = options.BusinessTarget == ServerBusinessTarget.Hotfix ? "ServerHotfix" : "ServerHost";
                 string destBusinessDir = Path.Combine(destRoot, businessRootName, "GameBusiness");
-                if (Directory.Exists(destBusinessDir))
-                {
-                    try { Directory.Delete(destBusinessDir, true); } catch { }
-                }
-
                 int exportedBiz = 0;
                 int skippedUnity = 0;
                 string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
@@ -215,12 +251,11 @@ namespace StellarNet.Lite.Editor.ServerExport
                         string srcDir = Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(projectRoot, rel));
                         if (!Directory.Exists(srcDir)) continue;
 
-                        string safeFolderName = SanitizeFolderSegment(rel);
-                        string subDest = Path.Combine(destBusinessDir, safeFolderName);
-                        CopyPureCSharpBusinessFiles(srcDir, subDest, ref exportedBiz, ref skippedUnity);
+                        CopyPureCSharpBusinessFiles(srcDir, Path.Combine(destBusinessDir, SanitizeFolderSegment(rel)), ref exportedBiz, ref skippedUnity);
                     }
                 }
 
+                // 7. 拷贝静态生成服务端注册表（仅在已启用全部核心基础扩展或存在业务注册表时自动安全纳入）
                 int exportedGen = 0;
                 if (options.IncludeGeneratedRegistries)
                 {
@@ -228,34 +263,32 @@ namespace StellarNet.Lite.Editor.ServerExport
                     if (Directory.Exists(genSrc))
                     {
                         string genDest = Path.Combine(destRoot, "ServerHost", "GameGenerated");
-                        if (Directory.Exists(genDest))
-                        {
-                            try { Directory.Delete(genDest, true); } catch { }
-                        }
-                        CopyServerGeneratedRegistries(genSrc, genDest, ref exportedGen, ref skippedUnity);
+                        CopyServerGeneratedRegistries(genSrc, genDest, profile, ref exportedGen, ref skippedUnity);
                     }
                 }
 
-                // 6. 合并配置：先拷贝模板默认配置，再用工程 Assets/StreamingAssets/NetConfig 覆盖（确保 netconfig.json 与 database_config.json 均完整）
+                // 8. 导出统一配置目录（netconfig.json + server_profile.json + database_config.json）
                 string destConfig = Path.Combine(destRoot, "Config");
                 if (Directory.Exists(Path.Combine(templateRoot, "Config")))
                 {
                     CopyDirectoryFiltered(Path.Combine(templateRoot, "Config"), destConfig);
                 }
-                string projectConfig = Path.Combine(Application.streamingAssetsPath, "NetConfig");
-                if (Directory.Exists(projectConfig))
+                if (Directory.Exists(ProjectNetConfigDir))
                 {
-                    CopyDirectoryFiltered(projectConfig, destConfig);
+                    CopyDirectoryFiltered(ProjectNetConfigDir, destConfig);
                 }
+                profile.SaveToDirectory(destConfig);
+                File.WriteAllText(Path.Combine(destConfig, "database_config.json"), JsonConvert.SerializeObject(dbConfig, Formatting.Indented), new UTF8Encoding(false));
 
-                // 7. 生成 Windows / Linux 快捷启动脚本
-                string runBat = "@echo off\r\nchcp 65001 >nul\r\ndotnet run --project ServerHost\\StellarNet.ServerHost.csproj -- --transport kcp --config-dir Config --admin-port 18090 %*\r\n";
+                // 9. 生成快捷启动脚本（直接读 Config/server_profile.json，不再硬编码重复参数）
+                string runBat = "@echo off\r\nchcp 65001 >nul\r\ndotnet run --project ServerHost\\StellarNet.ServerHost.csproj -- --config-dir Config %*\r\n";
                 File.WriteAllText(Path.Combine(destRoot, "run-server.bat"), runBat, new UTF8Encoding(false));
 
-                string runSh = "#!/usr/bin/env sh\nset -e\ndotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --transport kcp --config-dir Config --admin-port 18090 \"$@\"\n";
+                string runSh = "#!/usr/bin/env sh\nset -e\ndotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --config-dir Config \"$@\"\n";
                 File.WriteAllText(Path.Combine(destRoot, "run-server.sh"), runSh, new UTF8Encoding(false));
 
-                string summary = $"导出成功: {destRoot}（业务源码 {exportedBiz} 个 -> {businessRootName}，生成注册表 {exportedGen} 个，自动跳过客户端 Unity 文件 {skippedUnity} 个）";
+                string extSummary = includedExtensions.Count > 0 ? string.Join(", ", includedExtensions) : "CoreOnly";
+                string summary = $"已按配置 ({profile.Preset}) 导出至 {destRoot} | 扩展: [{extSummary}] | DB: {dbConfig.Provider} | 业务源码: {exportedBiz} | 注册表: {exportedGen}";
                 NetLogger.LogInfo("ServerExporter", summary);
                 return new ServerExportResult
                 {
@@ -264,7 +297,8 @@ namespace StellarNet.Lite.Editor.ServerExport
                     Message = summary,
                     ExportedBusinessFiles = exportedBiz,
                     ExportedGeneratedFiles = exportedGen,
-                    SkippedUnityFiles = skippedUnity
+                    SkippedUnityFiles = skippedUnity,
+                    IncludedExtensions = includedExtensions
                 };
             }
             catch (Exception ex)
@@ -275,19 +309,42 @@ namespace StellarNet.Lite.Editor.ServerExport
         }
 
         /// <summary>
-        /// 编译导出目录下的 ServerHotfix 工程为独立可热更新 DLL（输出至 Hotfix/StellarNet.ServerHotfix.dll）。
+        /// 编译新版热更 DLL（同步最新热更业务代码 -> 生成带时间戳版本副本 + 覆盖默认 StellarNet.ServerHotfix.dll -> 返回控制台更新命令）。
         /// </summary>
-        public static (bool Success, string DllPath, string Message) BuildHotfixDll(string exportedServerDir)
+        public static HotfixBuildResult BuildHotfixDll(string exportedServerDir, bool syncBusinessCodeFirst = true)
         {
             if (string.IsNullOrWhiteSpace(exportedServerDir) || !Directory.Exists(exportedServerDir))
             {
-                return (false, string.Empty, "请先导出 .NET 8 服务端工程，再编译热更 DLL。");
+                return new HotfixBuildResult { Success = false, Message = "导出目录不存在，请先导出 .NET 8 服务端工程。" };
             }
 
             string hotfixCsproj = Path.Combine(exportedServerDir, "ServerHotfix", "StellarNet.ServerHotfix.csproj");
             if (!File.Exists(hotfixCsproj))
             {
-                return (false, string.Empty, $"未找到热更工程文件: {hotfixCsproj}");
+                return new HotfixBuildResult { Success = false, Message = $"未找到热更工程: {hotfixCsproj}" };
+            }
+
+            // 可选先同步最新业务源码到 ServerHotfix/GameBusiness
+            if (syncBusinessCodeFirst)
+            {
+                var opts = ServerExportOptions.LoadSaved();
+                if (opts.BusinessTarget == ServerBusinessTarget.Hotfix && !string.IsNullOrWhiteSpace(opts.BusinessSourceDirs))
+                {
+                    string destBiz = Path.Combine(exportedServerDir, "ServerHotfix", "GameBusiness");
+                    TryDeleteDir(destBiz);
+                    int expCount = 0, skipCount = 0;
+                    string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                    foreach (string raw in opts.BusinessSourceDirs.Split(new[] { ';', ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string rel = raw.Trim();
+                        if (string.IsNullOrEmpty(rel)) continue;
+                        string srcDir = Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(projectRoot, rel));
+                        if (Directory.Exists(srcDir))
+                        {
+                            CopyPureCSharpBusinessFiles(srcDir, Path.Combine(destBiz, SanitizeFolderSegment(rel)), ref expCount, ref skipCount);
+                        }
+                    }
+                }
             }
 
             string outHotfixDir = Path.Combine(exportedServerDir, "Hotfix");
@@ -311,39 +368,48 @@ namespace StellarNet.Lite.Editor.ServerExport
                     string stdout = proc.StandardOutput.ReadToEnd();
                     string stderr = proc.StandardError.ReadToEnd();
                     proc.WaitForExit(120000);
-                    string dllPath = Path.Combine(outHotfixDir, "StellarNet.ServerHotfix.dll");
-                    if (proc.ExitCode != 0 || !File.Exists(dllPath))
+                    string mainDll = Path.Combine(outHotfixDir, "StellarNet.ServerHotfix.dll");
+                    if (proc.ExitCode != 0 || !File.Exists(mainDll))
                     {
-                        return (false, string.Empty, $"编译 ServerHotfix 失败 (Exit={proc.ExitCode}): {stderr}\n{stdout}");
+                        return new HotfixBuildResult { Success = false, Message = $"编译热更 DLL 失败 (Exit={proc.ExitCode}): {stderr}\n{stdout}" };
                     }
 
-                    return (true, dllPath, $"热更 DLL 编译成功: {dllPath}");
+                    // 生成带时间戳的独立版本号副本，方便服务端控制台精准切换与回滚
+                    string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                    string versionedName = $"StellarNet.ServerHotfix_{stamp}.dll";
+                    string versionedPath = Path.Combine(outHotfixDir, versionedName);
+                    File.Copy(mainDll, versionedPath, true);
+
+                    // 同步复制一份到 Publish/*/Hotfix 目录（若已发布，控制台直接输入 `hotfix` 即可立即生效！）
+                    string publishRoot = Path.Combine(exportedServerDir, "Publish");
+                    if (Directory.Exists(publishRoot))
+                    {
+                        foreach (string sub in Directory.GetDirectories(publishRoot))
+                        {
+                            string pubHotfix = Path.Combine(sub, "Hotfix");
+                            Directory.CreateDirectory(pubHotfix);
+                            File.Copy(mainDll, Path.Combine(pubHotfix, "StellarNet.ServerHotfix.dll"), true);
+                            File.Copy(mainDll, Path.Combine(pubHotfix, versionedName), true);
+                        }
+                    }
+
+                    string cmd = $"hotfix \"{versionedPath}\"";
+                    return new HotfixBuildResult
+                    {
+                        Success = true,
+                        DllPath = mainDll,
+                        VersionedDllPath = versionedPath,
+                        ConsoleCommand = cmd,
+                        Message = $"热更 DLL 已编译: {versionedName}（服务端控制台直接输入 `hotfix` 或复制完整命令即可零断线热切）"
+                    };
                 }
             }
             catch (Exception ex)
             {
-                return (false, string.Empty, "调用 dotnet build 异常: " + ex.Message);
+                return new HotfixBuildResult { Success = false, Message = "调用 dotnet build 异常: " + ex.Message };
             }
         }
 
-        /// <summary>
-        /// 统一解析项目可写的数据库配置文件路径（优先 Assets/StreamingAssets/NetConfig/database_config.json，避免写入只读 PackageCache）。
-        /// </summary>
-        public static string ResolveProjectDatabaseConfigPath(bool forWrite)
-        {
-            string projectDbPath = Path.Combine(Application.streamingAssetsPath, "NetConfig", "database_config.json");
-            if (forWrite || File.Exists(projectDbPath))
-            {
-                return projectDbPath;
-            }
-
-            string templateDbPath = Path.Combine(ResolvePackageRootPath(), "ServerTemplate~", "Config", "database_config.json");
-            return File.Exists(templateDbPath) ? templateDbPath : projectDbPath;
-        }
-
-        /// <summary>
-        /// 向运行中的 .NET 8 无头服务端推送热更新 DLL 字节流（零断线热切）。
-        /// </summary>
         public static async Task<(bool Success, string ResponseBody)> PushHotfixDllAsync(string adminBaseUrl, string dllPath)
         {
             if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath))
@@ -370,52 +436,127 @@ namespace StellarNet.Lite.Editor.ServerExport
             }
         }
 
-        /// <summary>
-        /// 触发运行中的 .NET 8 服务端立即重载配置文件。
-        /// </summary>
-        public static async Task<(bool Success, string ResponseBody)> TriggerConfigReloadAsync(string adminBaseUrl)
-        {
-            try
-            {
-                string url = $"{adminBaseUrl.TrimEnd('/')}/admin/reload-config";
-                using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) })
-                {
-                    HttpResponseMessage resp = await client.PostAsync(url, new StringContent("{}", Encoding.UTF8, "application/json"));
-                    string body = await resp.Content.ReadAsStringAsync();
-                    return (resp.IsSuccessStatusCode, body);
-                }
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.Message);
-            }
-        }
-
         public static string ResolvePackageRootPath()
         {
             UnityEditor.PackageManager.PackageInfo info =
                 UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(ServerExporter).Assembly);
-            if (info != null && !string.IsNullOrEmpty(info.resolvedPath))
-            {
-                return info.resolvedPath;
-            }
+            if (info != null && !string.IsNullOrEmpty(info.resolvedPath)) return info.resolvedPath;
 
             string fallback = Path.GetFullPath($"Packages/{PackageName}");
             return Directory.Exists(fallback) ? fallback : string.Empty;
+        }
+
+        #region ==================== 物理裁剪辅助实现 ====================
+
+        private static void CopyServerHostPruned(string srcHostDir, string destHostDir, ServerProfileConfig profile)
+        {
+            Directory.CreateDirectory(destHostDir);
+
+            // 根目录文件
+            foreach (string file in Directory.GetFiles(srcHostDir))
+            {
+                string ext = Path.GetExtension(file);
+                if (ext.Equals(".meta", StringComparison.OrdinalIgnoreCase)) continue;
+                File.Copy(file, Path.Combine(destHostDir, Path.GetFileName(file)), true);
+            }
+
+            // Infrastructure & Deploy
+            CopyDirectoryFiltered(Path.Combine(srcHostDir, "Infrastructure"), Path.Combine(destHostDir, "Infrastructure"));
+            CopyDirectoryFiltered(Path.Combine(srcHostDir, "Deploy"), Path.Combine(destHostDir, "Deploy"));
+
+            // Samples/Database 保留作为 DatabaseDemoService 连接基座；其余 Demo 仅在 IncludeDemoServers=true 且对应模式启用时拷贝
+            CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Database"), Path.Combine(destHostDir, "Samples", "Database"));
+            if (profile.IncludeDemoServers)
+            {
+                if (profile.EnableLockstep) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Lockstep"), Path.Combine(destHostDir, "Samples", "Lockstep"));
+                if (profile.EnableStateSync) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Hybrid"), Path.Combine(destHostDir, "Samples", "Hybrid"));
+                if (profile.EnableHttpWeakNet) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Http"), Path.Combine(destHostDir, "Samples", "Http"));
+            }
+        }
+
+        private static void CopyPersistenceProvidersPruned(string srcDir, string destDir, DatabaseProviderType provider)
+        {
+            TryDeleteDir(destDir);
+            Directory.CreateDirectory(destDir);
+            foreach (string file in Directory.GetFiles(srcDir, "*.cs"))
+            {
+                string name = Path.GetFileName(file);
+                if (name.IndexOf("MySql", StringComparison.OrdinalIgnoreCase) >= 0 && provider != DatabaseProviderType.MySql) continue;
+                if (name.IndexOf("Mongo", StringComparison.OrdinalIgnoreCase) >= 0 && provider != DatabaseProviderType.MongoDb) continue;
+                File.Copy(file, Path.Combine(destDir, name), true);
+            }
+        }
+
+        private static void WritePrunedServerHostCsproj(
+            string csprojPath,
+            ServerProfileConfig profile,
+            DatabaseProviderType dbProvider,
+            List<string> includedExtensions)
+        {
+            var defines = new List<string> { "STELLARNET_SERVER_ONLY" };
+            if (!profile.EnableLockstep) defines.Add("STELLARNET_NO_LOCKSTEP");
+            if (!profile.EnableStateSync) defines.Add("STELLARNET_NO_STATESYNC");
+            if (!profile.IncludeDemoServers || !profile.EnableLockstep) defines.Add("STELLARNET_NO_LOCKSTEP_DEMO");
+            if (!profile.IncludeDemoServers || !profile.EnableStateSync) defines.Add("STELLARNET_NO_STATESYNC_DEMO");
+            if (!profile.IncludeDemoServers || !profile.EnableHttpWeakNet) defines.Add("STELLARNET_NO_HTTP_DEMO");
+            if (dbProvider != DatabaseProviderType.MySql) defines.Add("STELLARNET_NO_MYSQL");
+            if (dbProvider != DatabaseProviderType.MongoDb) defines.Add("STELLARNET_NO_MONGODB");
+
+            var sb = new StringBuilder(1024);
+            sb.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
+            sb.AppendLine("  <PropertyGroup>");
+            sb.AppendLine("    <OutputType>Exe</OutputType>");
+            sb.AppendLine("    <TargetFramework>net8.0</TargetFramework>");
+            sb.AppendLine("    <Nullable>disable</Nullable>");
+            sb.AppendLine("    <ImplicitUsings>disable</ImplicitUsings>");
+            sb.AppendLine("    <LangVersion>latest</LangVersion>");
+            sb.AppendLine("    <AssemblyName>StellarNet.ServerHost</AssemblyName>");
+            sb.AppendLine($"    <DefineConstants>$(DefineConstants);{string.Join(";", defines)}</DefineConstants>");
+            sb.AppendLine("    <NoWarn>$(NoWarn);CS0649</NoWarn>");
+            sb.AppendLine("  </PropertyGroup>");
+            sb.AppendLine();
+            sb.AppendLine("  <ItemGroup>");
+            sb.AppendLine("    <PackageReference Include=\"Newtonsoft.Json\" Version=\"13.0.3\" />");
+            if (dbProvider == DatabaseProviderType.MySql)
+            {
+                sb.AppendLine("    <PackageReference Include=\"MySqlConnector\" Version=\"2.5.0\" />");
+            }
+            if (dbProvider == DatabaseProviderType.MongoDb)
+            {
+                sb.AppendLine("    <PackageReference Include=\"MongoDB.Driver\" Version=\"2.30.0\" />");
+            }
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine();
+            sb.AppendLine("  <ItemGroup>");
+            sb.AppendLine("    <Reference Include=\"kcp2k.Runtime\">");
+            sb.AppendLine("      <HintPath>..\\Runtime\\Transports\\KCP\\kcp2k.Runtime.dll</HintPath>");
+            sb.AppendLine("      <Private>true</Private>");
+            sb.AppendLine("    </Reference>");
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine();
+            sb.AppendLine("  <ItemGroup>");
+            sb.AppendLine("    <Compile Include=\"..\\Runtime\\Shared\\**\\*.cs\" LinkBase=\"StellarNet\\Shared\" />");
+            sb.AppendLine("    <Compile Include=\"..\\Runtime\\Server\\**\\*.cs\" LinkBase=\"StellarNet\\Server\" />");
+            sb.AppendLine("    <Compile Include=\"..\\Runtime\\Transports\\**\\*.cs\" LinkBase=\"StellarNet\\Transports\" />");
+            for (int i = 0; i < includedExtensions.Count; i++)
+            {
+                string ext = includedExtensions[i];
+                sb.AppendLine($"    <Compile Include=\"..\\Extensions\\{ext}\\Shared\\**\\*.cs\" LinkBase=\"StellarNet\\Extensions\\{ext}\\Shared\" />");
+                sb.AppendLine($"    <Compile Include=\"..\\Extensions\\{ext}\\Server\\**\\*.cs\" LinkBase=\"StellarNet\\Extensions\\{ext}\\Server\" />");
+            }
+            sb.AppendLine("    <Compile Include=\"..\\PersistenceProviders\\**\\*.cs\" LinkBase=\"PersistenceProviders\" />");
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine("</Project>");
+
+            File.WriteAllText(csprojPath, sb.ToString(), new UTF8Encoding(false));
         }
 
         private static void CopyExtensionServerAndShared(string packageRoot, string destExtRoot, string extName)
         {
             string srcShared = Path.Combine(packageRoot, "Extensions", extName, "Shared");
             string srcServer = Path.Combine(packageRoot, "Extensions", extName, "Server");
-            if (Directory.Exists(srcShared))
-            {
-                CopyDirectoryFiltered(srcShared, Path.Combine(destExtRoot, extName, "Shared"));
-            }
-            if (Directory.Exists(srcServer))
-            {
-                CopyDirectoryFiltered(srcServer, Path.Combine(destExtRoot, extName, "Server"));
-            }
+            if (Directory.Exists(srcShared)) CopyDirectoryFiltered(srcShared, Path.Combine(destExtRoot, extName, "Shared"));
+            if (Directory.Exists(srcServer)) CopyDirectoryFiltered(srcServer, Path.Combine(destExtRoot, extName, "Server"));
         }
 
         private static void CopyPureCSharpBusinessFiles(string srcDir, string destDir, ref int exportedCount, ref int skippedUnityCount)
@@ -448,23 +589,35 @@ namespace StellarNet.Lite.Editor.ServerExport
             }
         }
 
-        private static void CopyServerGeneratedRegistries(string srcDir, string destDir, ref int exportedCount, ref int skippedCount)
+        private static void CopyServerGeneratedRegistries(string srcDir, string destDir, ServerProfileConfig profile, ref int exportedCount, ref int skippedCount)
         {
+            // 如果已裁剪了内置基础扩展（DefaultGameFlow / RoomFlow / ObjectSync / Replay / NetworkMonitoring），
+            // 而当前生成的 Generated_Lite_* 引用了这些类型，则跳过引用缺失类型的分片以避免精简导出报错
+            bool hasAllLiteExtensions = profile.EnableDefaultGameFlow && profile.EnableRoomFlow && profile.EnableObjectSync && profile.EnableReplay && profile.EnableNetworkMonitoring;
+
             foreach (string file in Directory.GetFiles(srcDir, "*.cs"))
             {
                 string fileName = Path.GetFileName(file);
-                if (UnityOnlyGeneratedFiles.Contains(fileName))
-                {
-                    skippedCount++;
-                    continue;
-                }
+                if (UnityOnlyGeneratedFiles.Contains(fileName)) { skippedCount++; continue; }
 
                 string text = File.ReadAllText(file, Encoding.UTF8);
-                // 跳过尚未带 #if !STELLARNET_SERVER_ONLY 保护且硬依赖 ClientApp 的旧版生成文件
-                if (text.Contains("StellarNet.Lite.Client.Core") && !text.Contains("STELLARNET_SERVER_ONLY"))
+                if (text.Contains("StellarNet.Lite.Client.Core") && !text.Contains("STELLARNET_SERVER_ONLY")) { skippedCount++; continue; }
+
+                if (!hasAllLiteExtensions)
                 {
-                    skippedCount++;
-                    continue;
+                    // 精简模式裁剪了内置基础扩展（如 ObjectSync / Replay）时，跳过引用被裁剪扩展的 Lite 分片及依赖它的聚合器
+                    if (fileName.Equals("AutoMessageMetaRegistry.cs", StringComparison.OrdinalIgnoreCase)
+                        || fileName.Equals("AutoRegistry.cs", StringComparison.OrdinalIgnoreCase)
+                        || text.Contains("ServerObjectSyncComponent")
+                        || text.Contains("ServerReplayModule")
+                        || text.Contains("ServerLobbyModule")
+                        || text.Contains("ServerRoomSettingsComponent")
+                        || text.Contains("S2C_ObjectSync")
+                        || text.Contains("S2C_ReplayList"))
+                    {
+                        skippedCount++;
+                        continue;
+                    }
                 }
 
                 Directory.CreateDirectory(destDir);
@@ -474,7 +627,7 @@ namespace StellarNet.Lite.Editor.ServerExport
 
             foreach (string subDir in Directory.GetDirectories(srcDir))
             {
-                CopyServerGeneratedRegistries(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), ref exportedCount, ref skippedCount);
+                CopyServerGeneratedRegistries(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), profile, ref exportedCount, ref skippedCount);
             }
         }
 
@@ -483,26 +636,23 @@ namespace StellarNet.Lite.Editor.ServerExport
             string fileName = Path.GetFileName(filePath);
             if (fileName.IndexOf("Client", StringComparison.OrdinalIgnoreCase) >= 0 && !content.Contains("STELLARNET_SERVER_ONLY"))
             {
-                if (content.Contains("StellarNet.Lite.Client") || content.Contains("using UnityEngine"))
-                {
-                    return true;
-                }
+                if (content.Contains("StellarNet.Lite.Client") || content.Contains("using UnityEngine")) return true;
             }
-
-            if (content.Contains("using UnityEngine") || content.Contains("using UnityEditor")
+            return content.Contains("using UnityEngine") || content.Contains("using UnityEditor")
                 || content.Contains(": MonoBehaviour") || content.Contains(": ScriptableObject")
-                || content.Contains("StellarNet.Lite.Client.Core"))
-            {
-                return true;
-            }
-
-            return false;
+                || content.Contains("StellarNet.Lite.Client.Core");
         }
 
         private static string SanitizeFolderSegment(string raw)
         {
             string s = raw.Replace('\\', '_').Replace('/', '_').Replace(':', '_').Trim('_');
             return string.IsNullOrEmpty(s) ? "Custom" : s;
+        }
+
+        private static void TryDeleteDir(string path)
+        {
+            if (!Directory.Exists(path)) return;
+            try { Directory.Delete(path, true); } catch { }
         }
 
         private static void CopyDirectoryFiltered(string sourceDir, string destDir)
@@ -513,29 +663,25 @@ namespace StellarNet.Lite.Editor.ServerExport
             foreach (string file in Directory.GetFiles(sourceDir))
             {
                 string ext = Path.GetExtension(file);
-                if (ext.Equals(".meta", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".asmdef", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
+                if (ext.Equals(".meta", StringComparison.OrdinalIgnoreCase) || ext.Equals(".asmdef", StringComparison.OrdinalIgnoreCase)) continue;
                 File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
             }
 
             foreach (string subDir in Directory.GetDirectories(sourceDir))
             {
                 string name = Path.GetFileName(subDir);
-                if (name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("Data", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("Logs", StringComparison.OrdinalIgnoreCase))
+                if (name.Equals("bin", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("obj", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Data", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Logs", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
-
                 CopyDirectoryFiltered(subDir, Path.Combine(destDir, name));
             }
         }
+
+        #endregion
     }
 }
 #endif
