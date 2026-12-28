@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using StellarNet.Lite.Editor.Mcp;
 using StellarNet.Lite.Editor.MultiPlay;
 using StellarNet.Lite.Editor.ServerExport;
+using StellarNet.Lite.Editor.Tools;
 using StellarNet.Lite.Runtime;
 using StellarNet.Lite.Server.Persistence;
 using StellarNet.Lite.Shared.Infrastructure;
@@ -57,6 +58,11 @@ namespace StellarNet.Lite.Editor.ControlCenter
         private Label _statusBannerLabel;
         private Label _sidebarMcpPill;
         private Label _mpLiveMetricsLabel;
+        private Button _checkUpdateBtn;
+        private VisualElement _updateBanner;
+        private Label _updateBannerLabel;
+        private Button _updateNowBtn;
+        private Button _viewReleaseBtn;
 
         [MenuItem("StellarNetLite/Control Center", false, 0)]
         public static void Open()
@@ -91,14 +97,14 @@ namespace StellarNet.Lite.Editor.ControlCenter
             brand.style.color = Color.white;
             sidebar.Add(brand);
 
-            var verSub = new Label("v2.0 · Unified Multiplayer Suite");
+            var verSub = new Label($"v{StellarNetVersionUpdater.GetInstalledVersion()} · Unified Multiplayer Suite");
             verSub.style.fontSize = 11f;
             verSub.style.color = TextMuted;
             verSub.style.marginTop = 2f;
             verSub.style.marginBottom = 14f;
             sidebar.Add(verSub);
 
-            _sidebarMcpPill = CreateBadgePill("MCP :8095 ONLINE", AccentGreen);
+            _sidebarMcpPill = CreateBadgePill($"● MCP :{StellarNetMcpSettings.EffectivePort} ONLINE", AccentGreen);
             _sidebarMcpPill.style.marginBottom = 18f;
             sidebar.Add(_sidebarMcpPill);
 
@@ -144,6 +150,10 @@ namespace StellarNet.Lite.Editor.ControlCenter
             _statusBannerLabel.style.flexGrow = 1f;
             topStrip.Add(_statusBannerLabel);
 
+            _checkUpdateBtn = CreateAccentButton("检查更新", new Color(0.18f, 0.24f, 0.34f), TriggerManualVersionCheck);
+            _checkUpdateBtn.style.height = 26f;
+            topStrip.Add(_checkUpdateBtn);
+
             var quickCodegenBtn = CreateAccentButton("刷新静态注册表", AccentBlue, () =>
             {
                 LiteProtocolScanner.ForceRun();
@@ -153,6 +163,10 @@ namespace StellarNet.Lite.Editor.ControlCenter
             quickCodegenBtn.style.height = 26f;
             topStrip.Add(quickCodegenBtn);
             rightPane.Add(topStrip);
+
+            // UnitySkills 风格全局版本更新提示条（发现新版本时自动展开）
+            _updateBanner = BuildGlobalUpdateBanner();
+            rightPane.Add(_updateBanner);
 
             _contentHost = new ScrollView(ScrollViewMode.Vertical);
             _contentHost.style.flexGrow = 1f;
@@ -165,8 +179,157 @@ namespace StellarNet.Lite.Editor.ControlCenter
             root.Add(rightPane);
 
             SwitchTab(_activeTab);
+            RefreshUpdateBanner();
+
+            // 打开窗口时自动后台检查 GitHub 新版本（遵守 6 小时缓存，零卡顿）
+            StellarNetVersionUpdater.OnStateChanged -= OnVersionUpdaterStateChanged;
+            StellarNetVersionUpdater.OnStateChanged += OnVersionUpdaterStateChanged;
+            if (StellarNetVersionUpdater.AutoCheckEnabled)
+            {
+                StellarNetVersionUpdater.CheckForUpdates(force: false);
+            }
 
             root.schedule.Execute(RefreshLiveBadges).Every(600);
+        }
+
+        private void OnDisable()
+        {
+            StellarNetVersionUpdater.OnStateChanged -= OnVersionUpdaterStateChanged;
+        }
+
+        private void OnVersionUpdaterStateChanged()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null) return;
+                RefreshUpdateBanner();
+                if (_activeTab == TabId.Dashboard) SwitchTab(TabId.Dashboard);
+            };
+        }
+
+        private VisualElement BuildGlobalUpdateBanner()
+        {
+            var bar = new VisualElement();
+            bar.style.display = DisplayStyle.None;
+            bar.style.flexDirection = FlexDirection.Row;
+            bar.style.alignItems = Align.Center;
+            bar.style.flexWrap = Wrap.Wrap;
+            bar.style.backgroundColor = new Color(0.08f, 0.26f, 0.22f);
+            bar.style.borderBottomWidth = 1f;
+            bar.style.borderBottomColor = new Color(0.16f, 0.62f, 0.44f);
+            bar.style.paddingTop = 7f;
+            bar.style.paddingBottom = 7f;
+            bar.style.paddingLeft = 18f;
+            bar.style.paddingRight = 14f;
+
+            _updateBannerLabel = new Label();
+            _updateBannerLabel.style.fontSize = 12f;
+            _updateBannerLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _updateBannerLabel.style.color = new Color(0.75f, 0.98f, 0.86f);
+            _updateBannerLabel.style.flexGrow = 1f;
+            bar.Add(_updateBannerLabel);
+
+            _updateNowBtn = CreateAccentButton("一键更新 (GitHub)", AccentGreen, () =>
+            {
+                string tag = StellarNetVersionUpdater.LatestRemote?.TagName ?? StellarNetVersionUpdater.DefaultBranch;
+                ExecuteGitHubUpdate(tag);
+            });
+            _updateNowBtn.style.height = 25f;
+            bar.Add(_updateNowBtn);
+
+            _viewReleaseBtn = CreateAccentButton("查看版本", AccentBlue, () =>
+            {
+                string url = StellarNetVersionUpdater.LatestRemote?.ReleaseUrl ?? "https://github.com/StarrDream/StellarNetLite/tree/v2";
+                Application.OpenURL(url);
+            });
+            _viewReleaseBtn.style.height = 25f;
+            bar.Add(_viewReleaseBtn);
+
+            var dismissBtn = CreateAccentButton("×", new Color(0.16f, 0.34f, 0.28f), () =>
+            {
+                StellarNetVersionUpdater.DismissLatest();
+                RefreshUpdateBanner();
+            });
+            dismissBtn.style.height = 25f;
+            dismissBtn.style.paddingLeft = 9f;
+            dismissBtn.style.paddingRight = 9f;
+            bar.Add(dismissBtn);
+
+            return bar;
+        }
+
+        private void RefreshUpdateBanner()
+        {
+            if (_checkUpdateBtn != null)
+            {
+                _checkUpdateBtn.text = StellarNetVersionUpdater.IsChecking ? "检查中..." : "检查更新";
+                _checkUpdateBtn.SetEnabled(!StellarNetVersionUpdater.IsChecking && !StellarNetVersionUpdater.IsUpdating);
+            }
+
+            if (_updateBanner == null) return;
+            bool show = StellarNetVersionUpdater.HasAvailableUpdate || StellarNetVersionUpdater.IsUpdating;
+            _updateBanner.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!show) return;
+
+            if (StellarNetVersionUpdater.IsUpdating)
+            {
+                _updateBannerLabel.text = "正在通过 Unity Package Manager 从 GitHub 拉取并更新 StellarNet Lite，请稍候...";
+                _updateNowBtn?.SetEnabled(false);
+                return;
+            }
+
+            var remote = StellarNetVersionUpdater.LatestRemote;
+            string localVer = StellarNetVersionUpdater.GetInstalledVersion();
+            _updateBannerLabel.text = $"发现 GitHub 新版本 v{remote.Version}（当前 v{localVer} · {remote.SourceLabel}）";
+            _updateNowBtn?.SetEnabled(true);
+        }
+
+        private void TriggerManualVersionCheck()
+        {
+            SetBanner("正在连接 GitHub 检查最新版本...", true);
+            RefreshUpdateBanner();
+            StellarNetVersionUpdater.CheckForUpdates(force: true, (ok, summary) =>
+            {
+                SetBanner(summary, ok);
+                RefreshUpdateBanner();
+            });
+        }
+
+        private void ExecuteGitHubUpdate(string targetRef)
+        {
+            var src = StellarNetVersionUpdater.DetectInstallSource();
+            if (src.Kind == StellarNetVersionUpdater.InstallSourceKind.LocalFileGitRepo)
+            {
+                int choice = EditorUtility.DisplayDialogComplex(
+                    "更新 StellarNet Lite",
+                    $"检测到当前包以本地 Git 仓库路径挂载：\n{src.LocalRepoRoot}\n\n请选择更新方式：",
+                    "Git Pull 同步最新 v2",
+                    "取消",
+                    "切换为 GitHub UPM 地址更新");
+                if (choice == 0)
+                {
+                    var pullRes = StellarNetVersionUpdater.PullLocalGitRepo(src.LocalRepoRoot);
+                    SetBanner(pullRes.Message, pullRes.Success);
+                    RefreshUpdateBanner();
+                }
+                else if (choice == 2)
+                {
+                    SetBanner($"正在切换并从 GitHub 更新至 {targetRef}...", true);
+                    StellarNetVersionUpdater.UpdateViaUpmGitUrl(targetRef, (ok, msg) =>
+                    {
+                        SetBanner(msg, ok);
+                        RefreshUpdateBanner();
+                    });
+                }
+                return;
+            }
+
+            SetBanner($"正在通过 Unity Package Manager 从 GitHub 更新至 {targetRef}...", true);
+            StellarNetVersionUpdater.UpdateViaUpmGitUrl(targetRef, (ok, msg) =>
+            {
+                SetBanner(msg, ok);
+                RefreshUpdateBanner();
+            });
         }
 
         private void RefreshLiveBadges()
@@ -251,6 +414,39 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 diagCard.Add(l);
             }
             _contentHost.Add(diagCard);
+
+            // 版本检测与 GitHub 一键更新卡片
+            var updCard = CreateCard("版本管理与 GitHub 一键更新");
+            string curVer = StellarNetVersionUpdater.GetInstalledVersion();
+            var remoteInfo = StellarNetVersionUpdater.LatestRemote;
+            var installSrc = StellarNetVersionUpdater.DetectInstallSource();
+            string modeDesc = installSrc.Kind == StellarNetVersionUpdater.InstallSourceKind.GitUrl
+                ? "UPM Git URL"
+                : (installSrc.Kind == StellarNetVersionUpdater.InstallSourceKind.LocalFileGitRepo ? "本地 Git 仓库挂载 (file:)" : "本地包");
+            string remoteStr = remoteInfo != null ? $"v{remoteInfo.Version} ({remoteInfo.SourceLabel})" : "尚未检查";
+
+            var verLine = new Label($"当前已安装版本: v{curVer}   |   GitHub 最新版本: {remoteStr}   |   安装来源: {modeDesc}");
+            verLine.style.fontSize = 12f;
+            verLine.style.color = StellarNetVersionUpdater.HasAvailableUpdate ? new Color(0.55f, 0.96f, 0.72f) : TextPrimary;
+            verLine.style.marginBottom = 6f;
+            updCard.Add(verLine);
+
+            var autoChkToggle = new Toggle("打开 Control Center 时自动后台检查 GitHub 更新") { value = StellarNetVersionUpdater.AutoCheckEnabled };
+            autoChkToggle.style.marginBottom = 8f;
+            autoChkToggle.RegisterValueChangedCallback(e => StellarNetVersionUpdater.AutoCheckEnabled = e.newValue);
+            updCard.Add(autoChkToggle);
+
+            var updRow = CreateRow();
+            updRow.Add(CreateAccentButton("立即检查 GitHub 更新", AccentBlue, TriggerManualVersionCheck));
+            updRow.Add(CreateAccentButton(
+                StellarNetVersionUpdater.HasAvailableUpdate && remoteInfo != null
+                    ? $"立即更新至 v{remoteInfo.Version}"
+                    : "直接更新至 GitHub 最新 v2",
+                AccentGreen,
+                () => ExecuteGitHubUpdate(StellarNetVersionUpdater.HasAvailableUpdate && remoteInfo != null ? remoteInfo.TagName : StellarNetVersionUpdater.DefaultBranch)));
+            updRow.Add(CreateAccentButton("打开 GitHub 仓库", BgCardSubtle, () => Application.OpenURL("https://github.com/StarrDream/StellarNetLite/tree/v2")));
+            updCard.Add(updRow);
+            _contentHost.Add(updCard);
 
             // 快捷动作网格
             var actCard = CreateCard("常用开发动作");

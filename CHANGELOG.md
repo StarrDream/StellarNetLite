@@ -2,6 +2,11 @@
 
 All notable changes to **StellarNet Lite** are documented in this file.
 
+## [2.0.2] - 2026-12-28
+
+### Added
+- **Auto Version Check & Direct In-Unity GitHub Self-Update**: Added `StellarNetVersionUpdater` with a UnitySkills-inspired global update banner in `StellarNetControlCenterWindow`. Automatically checks GitHub tags / `v2` branch on window open (with 6-hour caching + manual「检查更新」button) and supports one-click direct updating from GitHub via Unity Package Manager (`Client.Add`) or fast-forward `git pull` for local cloned repos.
+
 ## [2.0.1] - 2026-12-28
 
 ### Added & Improved
