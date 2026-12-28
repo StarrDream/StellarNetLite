@@ -150,6 +150,88 @@ namespace StellarNet.Core.Tests
             Assert.False(r2.PreviousAlcWeakRef.IsAlive);
         }
 
+        private sealed class FakeLoginReq { public string AccountId; public string ClientVersion; }
+        private sealed class FakeLoginResp { public bool Success; public string SessionId; }
+
+        private sealed class LateRegisterLoginHotfixEntry : IServerHotfixEntry
+        {
+            public string Version => "login-hotfix-1";
+
+            public void RegisterServer(StellarNet.Lite.Server.Core.ServerApp serverApp, Func<byte[], int, int, Type, object> deserializeFunc, HotfixScope scope)
+            {
+                GeneratedRegistryHub.RegisterMessageMeta(
+                    new Dictionary<Type, NetMessageMeta>
+                    {
+                        { typeof(FakeLoginReq), new NetMessageMeta(100, NetScope.Global, NetDir.C2S) },
+                        { typeof(FakeLoginResp), new NetMessageMeta(101, NetScope.Global, NetDir.S2C) }
+                    },
+                    new Dictionary<int, Type>
+                    {
+                        { 100, typeof(FakeLoginReq) },
+                        { 101, typeof(FakeLoginResp) }
+                    });
+                GeneratedRegistryHub.RegisterUnauthenticatedGlobalC2S(new[] { 100 });
+
+                serverApp.GlobalDispatcher.Register(100, (session, packet) =>
+                {
+                    if (deserializeFunc(packet.Payload, packet.PayloadOffset, packet.PayloadLength, typeof(FakeLoginReq)) is FakeLoginReq req)
+                    {
+                        serverApp.SendMessageToSession(session, new FakeLoginResp { Success = true, SessionId = req.AccountId });
+                    }
+                });
+            }
+
+            public void BindServerComponent(StellarNet.Lite.Server.Core.ServerRoomComponent component, StellarNet.Lite.Server.Core.RoomDispatcher dispatcher, Func<byte[], int, int, Type, object> deserializeFunc) { }
+            public int[] GetUnauthenticatedGlobalC2SMsgIds() => new[] { 100 };
+            public void OnHotReloaded(StellarNet.Lite.Server.Core.ServerApp serverApp, int generation, HotfixScope scope) { }
+        }
+
+        [Fact]
+        public void HotfixMode_LateProtocolAndUnauthRegistration_AllowsClientLoginWithoutHang()
+        {
+            // Simulate Host starting BEFORE hotfix DLL loads (0 protocols initially registered)
+            GeneratedRegistryHub.RegisterMessageMeta(new Dictionary<Type, NetMessageMeta>(), new Dictionary<int, Type>());
+            GeneratedRegistryHub.RegisterUnauthenticatedGlobalC2S(Array.Empty<int>());
+            NetMessageMapper.Reload();
+
+            using var networkSwitch = new InMemoryNetworkSwitch();
+            var serverTransport = networkSwitch.CreateServerTransport();
+            var clientTransport = networkSwitch.CreateClientTransport();
+
+            using var serverContext = new StellarNetServerContext(
+                serverTransport,
+                new NetConfig { TickRate = 60 },
+                name: "LateLoginServer");
+            serverContext.Start();
+
+            // Hot-swap in entry that registers MsgId 100 (unauthenticated C2S_Login) & 101 (S2C_LoginResult)
+            var scope = new HotfixScope(1, "LateLogin");
+            serverContext.HotSwapEntry(new LateRegisterLoginHotfixEntry(), scope, null);
+
+            var loginDone = new ManualResetEventSlim(false);
+            FakeLoginResp receivedResp = null;
+
+            using var clientContext = new StellarNetClientContext(
+                clientTransport,
+                registerClientAction: (clientApp, deserialize) =>
+                {
+                    clientApp.GlobalDispatcher.Register(101, packet =>
+                    {
+                        receivedResp = deserialize(packet.Payload, packet.PayloadOffset, packet.PayloadLength, typeof(FakeLoginResp)) as FakeLoginResp;
+                        loginDone.Set();
+                    });
+                },
+                clientId: "LoginClient");
+            clientContext.OnConnected += ctx => ctx.Send(new FakeLoginReq { AccountId = "Pilot_01", ClientVersion = "0.0.1" });
+            clientContext.Start();
+
+            Assert.True(loginDone.Wait(TimeSpan.FromSeconds(3)), "Client hung on login authentication after hotfix swap!");
+            Assert.NotNull(receivedResp);
+            Assert.True(receivedResp.Success);
+            Assert.Equal("Pilot_01", receivedResp.SessionId);
+            scope.Dispose();
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static HotfixSwapResult LoadHotfixNoInline(HotfixManager manager, string dllPath)
         {

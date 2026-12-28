@@ -23,7 +23,7 @@ namespace StellarNet.Lite.Shared.Infrastructure
         public bool EnableLockstep = true;
         public bool EnableStateSync = false;
         public bool EnableHttpWeakNet = true;
-        public bool EnableRoomLobby = false;      // DefaultGameFlow + RoomFlow + NetworkMonitoring
+        public bool EnableRoomLobby = true;       // DefaultGameFlow (登录鉴权/房间调度) + RoomFlow + NetworkMonitoring
         public bool EnableObjectSync = false;
         public bool EnableReplay = false;
         public bool EnablePersistence = true;     // 数据库仓储 + Write-Behind + CAS

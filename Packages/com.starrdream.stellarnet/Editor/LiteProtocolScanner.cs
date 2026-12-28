@@ -125,8 +125,11 @@ namespace StellarNet.Lite.Editor
 
         #region 主流程
 
+        private static Dictionary<string, string> _extensionTypeFeatureCache;
+
         private static void RunScanAndGenerate(bool forceWrite)
         {
+            _extensionTypeFeatureCache = BuildExtensionTypeToFeatureMap();
             ScanResultState protocolResult = ScanAndGenerateProtocols(forceWrite);
             ScanResultState componentResult = ScanAndGenerateComponentsAndRegistry(forceWrite);
             ScanResultState runtimeFeatureResult = ScanAndGenerateRuntimeFeatureRegistry(forceWrite);
@@ -189,7 +192,58 @@ namespace StellarNet.Lite.Editor
         {
             if (type == null) return "Unknown";
             string featureKey = GetFeatureKeyFromSourceHeader(type);
-            return !string.IsNullOrEmpty(featureKey) ? SanitizeIdentifier(featureKey) : GetFeatureKeyByNamespaceFallback(type);
+            if (!string.IsNullOrEmpty(featureKey)) return SanitizeIdentifier(featureKey);
+
+            string extKey = GetBuiltInExtensionFeatureKey(type);
+            if (!string.IsNullOrEmpty(extKey)) return extKey;
+
+            return GetFeatureKeyByNamespaceFallback(type);
+        }
+
+        private static string GetBuiltInExtensionFeatureKey(Type type)
+        {
+            if (type == null) return string.Empty;
+            string asmName = type.Assembly != null ? type.Assembly.GetName().Name : string.Empty;
+            if (!string.Equals(asmName, "StellarNet.Extensions", StringComparison.Ordinal)) return string.Empty;
+
+            if (_extensionTypeFeatureCache == null) _extensionTypeFeatureCache = BuildExtensionTypeToFeatureMap();
+            if (_extensionTypeFeatureCache.TryGetValue(type.Name, out string key) && !string.IsNullOrEmpty(key))
+            {
+                return key;
+            }
+            return string.Empty;
+        }
+
+        private static Dictionary<string, string> BuildExtensionTypeToFeatureMap()
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            string pkgRoot = ServerExport.ServerExporter.ResolvePackageRootPath();
+            string extRoot = string.IsNullOrEmpty(pkgRoot) ? string.Empty : Path.Combine(pkgRoot, "Extensions");
+            if (string.IsNullOrEmpty(extRoot) || !Directory.Exists(extRoot)) return map;
+
+            var declRegex = new Regex(@"\b(?:class|struct|record)\s+([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
+            foreach (string extDir in Directory.GetDirectories(extRoot))
+            {
+                string extName = Path.GetFileName(extDir);
+                if (string.IsNullOrEmpty(extName)) continue;
+                string featureKey = "Lite_" + SanitizeIdentifier(extName);
+                foreach (string csFile in Directory.GetFiles(extDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    string text;
+                    try { text = File.ReadAllText(csFile, Encoding.UTF8); }
+                    catch { continue; }
+
+                    foreach (Match match in declRegex.Matches(text))
+                    {
+                        string typeName = match.Groups[1].Value;
+                        if (!string.IsNullOrEmpty(typeName) && !map.ContainsKey(typeName))
+                        {
+                            map[typeName] = featureKey;
+                        }
+                    }
+                }
+            }
+            return map;
         }
 
         private static string GetFeatureKeyFromSourceHeader(Type type)

@@ -130,6 +130,27 @@ namespace StellarNet.ServerHost
                     name: $"StellarNetHost-{transportName.ToUpperInvariant()}",
                     ownsTransport: true);
 
+                serverContext.OnServerCreated += app =>
+                {
+#if !STELLARNET_NO_ROOMLOBBY
+                    app.RoomMembershipNotifier = StellarNet.Lite.Server.Infrastructure.DefaultRoomMembershipNotifier.Instance;
+#endif
+#if !STELLARNET_NO_REPLAY
+                    StellarNet.Lite.Server.Infrastructure.ServerReplayStorage.InitializePaths(dataDir);
+                    app.RoomRecordingService = StellarNet.Lite.Server.Infrastructure.ReplayRoomRecordingService.Instance;
+#endif
+                };
+
+#if !STELLARNET_NO_ROOMLOBBY
+                serverContext.OnSessionStateChanged += _ =>
+                {
+                    if (serverContext.App != null)
+                    {
+                        StellarNet.Lite.Server.Modules.ServerLobbyModule.BroadcastOnlinePlayerList(serverContext.App);
+                    }
+                };
+#endif
+
                 hotfixManager = new HotfixManager(serverContext);
                 configStore.OnReloaded += (newConfig, version) =>
                 {

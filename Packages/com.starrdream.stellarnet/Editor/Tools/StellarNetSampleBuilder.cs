@@ -113,7 +113,30 @@ namespace StellarNet.Lite.Editor
                     : "dotnet \"$(dirname \"$0\")/StellarNet.ServerHost.dll\" --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\"";
                 File.WriteAllText(startSh, $"#!/usr/bin/env sh\nset -e\n{shCmd}\n", new System.Text.UTF8Encoding(false));
 
-                message = $"构建成功 ({rid} · {tr.ToUpperInvariant()} · 插件[{string.Join("+", prof.GetEnabledPluginNames())}]): {publishDir}";
+                if (options.BusinessTarget == ServerExport.ServerBusinessTarget.Hotfix)
+                {
+                    ServerExport.HotfixBuildResult hfRes = ServerExport.ServerExporter.BuildHotfixDll(exp.OutputDirectory, syncBusinessCodeFirst: false);
+                    if (!hfRes.Success)
+                    {
+                        message = "Host 发布成功，但自动编译初始热更 DLL 失败: " + hfRes.Message;
+                        Debug.LogError("[StellarNetSampleBuilder] " + message);
+                        return false;
+                    }
+                }
+                else
+                {
+                    // Host 模式下清理旧的残留热更 DLL，避免启动时被历史 Hotfix 覆盖 Host 内置业务代码
+                    string pubHotfixDir = Path.Combine(publishDir, "Hotfix");
+                    if (Directory.Exists(pubHotfixDir))
+                    {
+                        foreach (string oldDll in Directory.GetFiles(pubHotfixDir, "StellarNet.ServerHotfix*.dll"))
+                        {
+                            try { File.Delete(oldDll); } catch { }
+                        }
+                    }
+                }
+
+                message = $"构建成功 ({rid} · {tr.ToUpperInvariant()} · 模式:{options.BusinessTarget} · 插件[{string.Join("+", prof.GetEnabledPluginNames())}]): {publishDir}";
                 Debug.Log("[StellarNetSampleBuilder] " + message);
                 return true;
             }

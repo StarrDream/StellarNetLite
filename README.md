@@ -73,7 +73,7 @@ flowchart LR
 https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.stellarnet#v2
 ```
 
-> 锁定正式发行版本时可将 `#v2` 替换为具体 Tag（如 `#v2.0.5`）。
+> 锁定正式发行版本时可将 `#v2` 替换为具体 Tag（如 `#v2.0.6`）。
 
 ### 或手动写入 `Packages/manifest.json`
 

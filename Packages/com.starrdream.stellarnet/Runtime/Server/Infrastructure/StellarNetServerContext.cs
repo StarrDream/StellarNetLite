@@ -134,6 +134,15 @@ namespace StellarNet.Lite.Server.Infrastructure
                         ServerRoomFactory.ComponentBinder = (comp, dispatcher) =>
                             newEntry.BindServerComponent(comp, dispatcher, deserialize);
 
+                        int[] hubUnauthIds = GeneratedRegistryHub.GetUnauthenticatedGlobalC2SMsgIds();
+                        if (hubUnauthIds != null)
+                        {
+                            for (int i = 0; i < hubUnauthIds.Length; i++)
+                            {
+                                app.RegisterUnauthenticatedGlobalProtocol(hubUnauthIds[i]);
+                            }
+                        }
+
                         int[] unauthIds = newEntry.GetUnauthenticatedGlobalC2SMsgIds();
                         if (unauthIds != null)
                         {
@@ -144,6 +153,22 @@ namespace StellarNet.Lite.Server.Infrastructure
                         }
 
                         newEntry.RegisterServer(app, deserialize, newScope);
+
+                        // 热更程序集可能在 RegisterServer 或 ModuleInitializer 中补充了新的协议元数据与未鉴权白名单，立即刷新
+                        if (GeneratedRegistryHub.TryGetMessageMetaMaps(out var updatedTypeToMeta, out _) && updatedTypeToMeta.Count > 0)
+                        {
+                            NetMessageMapper.Reload();
+                        }
+
+                        int[] postHubUnauthIds = GeneratedRegistryHub.GetUnauthenticatedGlobalC2SMsgIds();
+                        if (postHubUnauthIds != null)
+                        {
+                            for (int i = 0; i < postHubUnauthIds.Length; i++)
+                            {
+                                app.RegisterUnauthenticatedGlobalProtocol(postHubUnauthIds[i]);
+                            }
+                        }
+
                         newEntry.OnHotReloaded(app, newScope.Generation, newScope);
 
                         NetLogger.LogInfo(
