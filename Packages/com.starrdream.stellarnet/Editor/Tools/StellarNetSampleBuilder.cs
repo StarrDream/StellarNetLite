@@ -24,11 +24,11 @@ namespace StellarNet.Lite.Editor
                 return false;
             }
 
-            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? prof.BuildServicesArgument() : servicesProfile.Trim();
             string tr = string.IsNullOrWhiteSpace(transport) ? prof.Transport : transport.Trim();
             string projCfgDir = ServerExport.ServerExporter.ProjectNetConfigDir;
             string cfgArg = Directory.Exists(projCfgDir) ? $" --config-dir \"{projCfgDir}\"" : string.Empty;
-            string args = $"--transport {tr} --services {profile}{cfgArg}";
+            string demoArg = string.IsNullOrWhiteSpace(servicesProfile) ? string.Empty : $" --services {servicesProfile.Trim()}";
+            string args = $"--transport {tr}{demoArg}{cfgArg}";
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = batPath,
@@ -36,13 +36,13 @@ namespace StellarNet.Lite.Editor
                 WorkingDirectory = Path.GetDirectoryName(batPath),
                 UseShellExecute = true
             });
-            info = $"已按配置启动纯 C# 控制台服务端 ({args})";
+            info = $"已按配置启动开发态控制台服务端 ({args})";
             Debug.Log("[StellarNetSampleBuilder] " + info);
             return true;
         }
 
         /// <summary>
-        /// 按配置中心 (server_profile.json / netconfig.json / database_config.json) 裁剪导出并构建独立 .NET 8 服务端发布包。
+        /// 按双端统一能力清单 (server_profile.json / netconfig.json / database_config.json) 导出并构建独立 .NET 8 服务端发布包。
         /// </summary>
         public static bool BuildOnDemandConsoleServer(string outputDir, string servicesProfile, string transport, out string message)
         {
@@ -54,13 +54,12 @@ namespace StellarNet.Lite.Editor
         public static bool BuildOnDemandConsoleServer(ServerExport.ServerExportOptions options, out string message)
         {
             var prof = ServerExport.ServerExporter.LoadProjectServerProfile();
-            return BuildOnDemandConsoleServer(options, prof.BuildServicesArgument(), prof.Transport, out message);
+            return BuildOnDemandConsoleServer(options, string.Empty, prof.Transport, out message);
         }
 
         public static bool BuildOnDemandConsoleServer(ServerExport.ServerExportOptions options, string servicesProfile, string transport, out string message)
         {
             var prof = ServerExport.ServerExporter.LoadProjectServerProfile();
-            string profile = string.IsNullOrWhiteSpace(servicesProfile) ? prof.BuildServicesArgument() : servicesProfile.Trim();
             string tr = string.IsNullOrWhiteSpace(transport) ? prof.Transport : transport.Trim();
 
             ServerExport.ServerExportResult exp = ServerExport.ServerExporter.ExportServerProject(options);
@@ -113,7 +112,7 @@ namespace StellarNet.Lite.Editor
                     : "dotnet \"$(dirname \"$0\")/StellarNet.ServerHost.dll\" --config-dir \"$(dirname \"$0\")/../../Config\" \"$@\"";
                 File.WriteAllText(startSh, $"#!/usr/bin/env sh\nset -e\n{shCmd}\n", new System.Text.UTF8Encoding(false));
 
-                if (options.BusinessTarget == ServerExport.ServerBusinessTarget.Hotfix)
+                if (prof.EnableHotfix)
                 {
                     ServerExport.HotfixBuildResult hfRes = ServerExport.ServerExporter.BuildHotfixDll(exp.OutputDirectory, syncBusinessCodeFirst: false);
                     if (!hfRes.Success)
@@ -125,7 +124,6 @@ namespace StellarNet.Lite.Editor
                 }
                 else
                 {
-                    // Host 模式下清理旧的残留热更 DLL，避免启动时被历史 Hotfix 覆盖 Host 内置业务代码
                     string pubHotfixDir = Path.Combine(publishDir, "Hotfix");
                     if (Directory.Exists(pubHotfixDir))
                     {
@@ -136,7 +134,8 @@ namespace StellarNet.Lite.Editor
                     }
                 }
 
-                message = $"构建成功 ({rid} · {tr.ToUpperInvariant()} · 模式:{options.BusinessTarget} · 插件[{string.Join("+", prof.GetEnabledPluginNames())}]): {publishDir}";
+                string modeLabel = prof.EnableHotfix ? "Hotfix DLL" : "Host 直编";
+                message = $"构建成功 ({rid} · {tr.ToUpperInvariant()} · {modeLabel} · 能力[{string.Join("+", prof.GetEnabledPluginNames())}]): {publishDir}";
                 Debug.Log("[StellarNetSampleBuilder] " + message);
                 return true;
             }

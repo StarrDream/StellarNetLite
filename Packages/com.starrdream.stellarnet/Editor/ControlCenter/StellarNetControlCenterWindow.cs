@@ -459,11 +459,23 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 healthy ? SemanticOk : SemanticWarn));
             _contentHost.Add(kpiRow);
 
-            var diagCard = CreateSectionCard("工程检查");
+            var diagCard = CreateSectionCard("双端能力一致性 & 工程检查");
+            var parity = ServerExporter.InspectFeatureParity(prof);
+            AddStatusLine(diagCard, !parity.HasAnyMismatch,
+                parity.HasAnyMismatch
+                    ? "检测到客户端代码引用了未在能力清单中启用的功能，请点击下方「同步双端能力」或前往配置页勾选。"
+                    : $"双端能力严格一致（已扫描 {parity.ScannedFiles} 个业务脚本，模式: {(prof.EnableHotfix ? "Hotfix DLL" : "Host 直编")}）");
             foreach (string ok in (List<string>)diag["passedChecks"]) AddStatusLine(diagCard, true, ok);
             foreach (string issue in (List<string>)diag["issues"]) AddStatusLine(diagCard, false, issue);
 
             var diagAct = CreateRow(10f);
+            diagAct.Add(CreateSecondaryButton("扫描并同步双端能力", () =>
+            {
+                bool changed = ServerExporter.AutoDetectUsedPluginsFromProject(_draftProfile, out string report);
+                if (changed) ServerExporter.SaveProjectServerProfile(_draftProfile);
+                SetBanner(report, true);
+                SwitchTab(TabId.Overview);
+            }));
             diagAct.Add(CreateSecondaryButton("重新生成静态注册表", () =>
             {
                 LiteProtocolScanner.ForceRun();
@@ -476,7 +488,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 var r = StellarNetCodeScaffolder.SetupCurrentSceneLauncher(prof.Transport);
                 SetBanner(r.Message, r.Success);
             }));
-            diagAct.Add(CreateSecondaryButton("管理项目插件与配置", () => SwitchTab(TabId.Config)));
+            diagAct.Add(CreateSecondaryButton("能力与配置", () => SwitchTab(TabId.Config)));
             diagCard.Add(diagAct);
             _contentHost.Add(diagCard);
 
@@ -597,9 +609,21 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
         private void BuildConfigPluginsSubTab()
         {
-            var detectCard = CreateSectionCard("项目插件管理（按需勾选，或自动扫描项目业务代码识别）");
+            var parity = ServerExporter.InspectFeatureParity(_draftProfile);
+            string FormatParityTag(string key, string baseSubtitle)
+            {
+                var item = parity.Items.Find(x => x.Key == key);
+                if (item == null) return baseSubtitle;
+                if (item.HasClientServerMismatch) return "[需同步: 客户端已引用] " + baseSubtitle;
+                if (item.UsedByClient && item.UsedByServer) return "[双端已引用] " + baseSubtitle;
+                if (item.UsedByClient) return "[客户端已引用] " + baseSubtitle;
+                if (item.UsedByServer) return "[服务端已引用] " + baseSubtitle;
+                return baseSubtitle;
+            }
 
-            var desc = new Label("Core 底座（传输层 KCP/TCP + 会话 + 服务端宿主）始终包含。下方可按项目需要自由勾选所需插件（例如仅勾选 Lockstep + HttpWeakNet），未勾选插件在配置页与导出服务端中均完全剔除。");
+            var detectCard = CreateSectionCard("双端统一能力清单（客户端启用什么，服务端必定配备对应处理）");
+
+            var desc = new Label("采用清晰的三层架构：1) Core 底座永远双端常驻，统一共用 1 个游戏主端口；2) 双端对称能力包由本清单同步控制客户端与服务端；3) 服务端基础设施按需启用。");
             desc.style.fontSize = 12f;
             desc.style.color = TextSecondary;
             desc.style.whiteSpace = WhiteSpace.Normal;
@@ -608,7 +632,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
             var scanRow = CreateRow();
             scanRow.style.marginBottom = 12f;
-            scanRow.Add(CreateSecondaryButton("自动扫描项目代码并勾选已用插件", () =>
+            scanRow.Add(CreateSecondaryButton("扫描项目代码并同步双端能力", () =>
             {
                 bool found = ServerExporter.AutoDetectUsedPluginsFromProject(_draftProfile, out string report);
                 SetBanner(report, found);
@@ -616,7 +640,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             }));
             detectCard.Add(scanRow);
 
-            // 必选核心提示行
+            // Layer 1: 必选核心提示行（永远常驻）
             var coreRow = new VisualElement
             {
                 style =
@@ -633,42 +657,44 @@ namespace StellarNet.Lite.Editor.ControlCenter
             };
             SetRadius(coreRow, 4f);
             SetBorder(coreRow, 1f, BorderHairline);
-            var coreLbl = new Label("StellarNet Core 底座（必选）  —  传输层 KCP/TCP + 会话路由 + 服务端宿主 + 加密限流");
+            var coreLbl = new Label("Layer 1 · Core 底座（双端永远常驻） —  KCP/TCP 主端口 + 登录鉴权 + 房间调度 + 心跳监控 + 安全限流");
             coreLbl.style.fontSize = 12f;
             coreLbl.style.color = TextPrimary;
             coreRow.Add(coreLbl);
             detectCard.Add(coreRow);
 
-            // 纯勾选插件列表（无任何快捷预设按钮）
-            AddPluginCheckbox(detectCard, "Core ALC 热更新引擎", "允许服务端零断线热切业务 DLL（不选则关闭热更宿主）",
-                _draftProfile.EnableCoreHotfix, v => _draftProfile.EnableCoreHotfix = v);
-
-            AddPluginCheckbox(detectCard, "Lockstep 帧同步插件", "Q32.32 Fix64 定点数数学库 + 确定性碰撞 + 快照截断重连",
+            // Layer 2: 双端对称能力包
+            AddPluginCheckbox(detectCard, "Lockstep 帧同步（双端）",
+                FormatParityTag("Lockstep", "Fix64 定点数 + 确定性碰撞 + 封帧器（运行在游戏主端口 Room 内）"),
                 _draftProfile.EnableLockstep, v => _draftProfile.EnableLockstep = v);
 
-            AddPluginCheckbox(detectCard, "StateSync 状态同步插件", "2D 空间网格 AOI + Smallest-Three 28B 量化压缩",
+            AddPluginCheckbox(detectCard, "StateSync 状态同步（双端）",
+                FormatParityTag("StateSync", "2D 空间网格 AOI + 28B 量化 + 预测回滚（运行在游戏主端口 Room 内）"),
                 _draftProfile.EnableStateSync, v => _draftProfile.EnableStateSync = v);
 
-            AddPluginCheckbox(detectCard, "HttpWeakNet 弱联网插件", "HTTP 路由分发 + Token 鉴权 + IdempotencyKey 幂等防重",
-                _draftProfile.EnableHttpWeakNet, v => _draftProfile.EnableHttpWeakNet = v);
-
-            AddPluginCheckbox(detectCard, "Persistence 数据库持久化插件", "InMemory / MySQL / MongoDB 驱动 + CAS 乐观锁 + Write-Behind 缓存",
-                _draftProfile.EnablePersistence, v => { _draftProfile.EnablePersistence = v; SwitchTab(TabId.Config); });
-
-            AddPluginCheckbox(detectCard, "Room & Lobby 房间大厅插件", "内置大厅列表、建房/入房调度、准备状态与 Ping 监控",
-                _draftProfile.EnableRoomLobby, v => _draftProfile.EnableRoomLobby = v);
-
-            AddPluginCheckbox(detectCard, "ObjectSync 实体同步插件", "基于服务端组件的实体位置/动画状态同步",
+            AddPluginCheckbox(detectCard, "ObjectSync 实体同步（双端）",
+                FormatParityTag("ObjectSync", "基于房间组件的 NetTransform / NetAnimator 自动同步"),
                 _draftProfile.EnableObjectSync, v => _draftProfile.EnableObjectSync = v);
 
-            AddPluginCheckbox(detectCard, "Replay 服务端录像插件", "服务端录制流与分段下载存储",
+            AddPluginCheckbox(detectCard, "Replay 录像回放（双端）",
+                FormatParityTag("Replay", "房间录制流、分段下载与确定性回放"),
                 _draftProfile.EnableReplay, v => _draftProfile.EnableReplay = v);
+
+            AddPluginCheckbox(detectCard, "HttpWeakNet 弱联网（双端）",
+                FormatParityTag("HttpWeakNet", "HTTP 路由分发 + Token 鉴权 + 幂等防重（独立 HTTP 端口）"),
+                _draftProfile.EnableHttpWeakNet, v => _draftProfile.EnableHttpWeakNet = v);
 
             var sep = new VisualElement { style = { height = 1f, backgroundColor = BorderHairline, marginTop = 8f, marginBottom = 8f } };
             detectCard.Add(sep);
 
-            AddPluginCheckbox(detectCard, "附带官方 Demo 示例服务端", "仅在体验官方 Demo 时勾选；正式项目请保持关闭",
-                _draftProfile.IncludeDemoServers, v => _draftProfile.IncludeDemoServers = v);
+            // Layer 3: 服务端基础设施
+            AddPluginCheckbox(detectCard, "Persistence 数据库仓储（服务端）",
+                FormatParityTag("Persistence", "InMemory / MySQL / MongoDB 驱动 + CAS 乐观锁 + Write-Behind"),
+                _draftProfile.EnablePersistence, v => { _draftProfile.EnablePersistence = v; SwitchTab(TabId.Config); });
+
+            AddPluginCheckbox(detectCard, "ALC 业务热更新 DLL（服务端）",
+                "关闭 = 业务直接编入 ServerHost（默认最简）；开启 = 业务编入可零断线热切的热更 DLL",
+                _draftProfile.EnableHotfix, v => _draftProfile.EnableHotfix = v);
 
             _contentHost.Add(detectCard);
         }
@@ -731,11 +757,10 @@ namespace StellarNet.Lite.Editor.ControlCenter
             AddIntField(netCard, "空房间清理 (分钟)", _draftNetConfig.EmptyRoomTimeoutMinutes, v => _draftNetConfig.EmptyRoomTimeoutMinutes = Mathf.Max(1, v));
             _contentHost.Add(netCard);
 
-            // 仅渲染已勾选插件的专属配置卡片，未勾选的完全不出现！
+            // 仅渲染已勾选能力包的专属参数（所有房间玩法均共用上方唯一游戏主端口，不再多开多余端口）
             if (_draftProfile.EnableLockstep)
             {
-                var lsCard = CreateSectionCard("Lockstep 帧同步插件参数");
-                AddIntField(lsCard, "帧同步端口", _draftProfile.LockstepPort, v => _draftProfile.LockstepPort = (ushort)Mathf.Clamp(v, 1, 65535));
+                var lsCard = CreateSectionCard("Lockstep 帧同步参数（复用游戏主端口）");
                 AddIntField(lsCard, "逻辑帧率 (Hz)", _draftProfile.LockstepTickRate, v => _draftProfile.LockstepTickRate = Mathf.Clamp(v, 10, 60));
                 AddIntField(lsCard, "长对局快照间隔 (帧)", _draftProfile.LockstepSnapshotIntervalFrames, v => _draftProfile.LockstepSnapshotIntervalFrames = Mathf.Max(20, v));
                 _contentHost.Add(lsCard);
@@ -743,8 +768,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
 
             if (_draftProfile.EnableStateSync)
             {
-                var ssCard = CreateSectionCard("StateSync 状态同步插件参数");
-                AddIntField(ssCard, "状态同步端口", _draftProfile.StateSyncPort, v => _draftProfile.StateSyncPort = (ushort)Mathf.Clamp(v, 1, 65535));
+                var ssCard = CreateSectionCard("StateSync 状态同步参数（复用游戏主端口）");
                 AddIntField(ssCard, "广播频率 (Hz)", _draftProfile.StateSyncBroadcastHz, v => _draftProfile.StateSyncBroadcastHz = Mathf.Clamp(v, 10, 60));
                 var aoiField = new FloatField("AOI 空间网格边长 (m)") { value = _draftProfile.StateSyncAoiCellSize };
                 aoiField.style.fontSize = 12f;
@@ -815,7 +839,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 AddConfigToggle(opsCard, "启用 StateSync 移动反作弊校验", _draftProfile.EnableMovementAntiCheat, v => _draftProfile.EnableMovementAntiCheat = v);
             }
             AddIntField(opsCard, "滚动日志文件保留天数", _draftProfile.LogRetentionDays, v => _draftProfile.LogRetentionDays = Mathf.Clamp(v, 1, 365));
-            if (_draftProfile.EnableCoreHotfix)
+            if (_draftProfile.EnableHotfix)
             {
                 AddTextField(opsCard, "Hotfix DLL 目录名", _draftProfile.HotfixDirectory, v => _draftProfile.HotfixDirectory = string.IsNullOrWhiteSpace(v) ? "Hotfix" : v.Trim());
             }
@@ -875,9 +899,12 @@ namespace StellarNet.Lite.Editor.ControlCenter
             sumTitle.style.color = TextPrimary;
             sumLeft.Add(sumTitle);
 
-            var portParts = new List<string> { $"传输 {prof.Transport.ToUpperInvariant()}", $"Core :{net.Port}" };
-            if (prof.EnableLockstep) portParts.Add($"Lockstep :{prof.LockstepPort}");
-            if (prof.EnableStateSync) portParts.Add($"StateSync :{prof.StateSyncPort}");
+            var portParts = new List<string>
+            {
+                $"传输 {prof.Transport.ToUpperInvariant()}",
+                $"游戏主端口 :{net.Port}",
+                prof.EnableHotfix ? "模式 Hotfix DLL" : "模式 Host 直编"
+            };
             if (prof.EnableHttpWeakNet) portParts.Add($"HTTP :{prof.HttpPort}");
             if (prof.EnablePersistence) portParts.Add($"DB {db.Provider}");
             if (prof.EnablePrometheusMetrics && prof.AdminPort > 0) portParts.Add($"Admin :{prof.AdminPort}");
@@ -889,7 +916,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
             sumLeft.Add(sumDetail);
             summaryBar.Add(sumLeft);
 
-            var editCfgBtn = CreateSecondaryButton("修改插件与配置", () => SwitchTab(TabId.Config), 28f);
+            var editCfgBtn = CreateSecondaryButton("修改能力与配置", () => SwitchTab(TabId.Config), 28f);
             editCfgBtn.style.marginRight = 0f;
             summaryBar.Add(editCfgBtn);
             _contentHost.Add(summaryBar);
@@ -900,10 +927,8 @@ namespace StellarNet.Lite.Editor.ControlCenter
             outDirField.style.fontSize = 12f;
             var bizDirsField = new TextField("业务扫描目录 (默认 Assets 自动识别)") { value = opts.BusinessSourceDirs };
             bizDirsField.style.fontSize = 12f;
-            var genToggle = new Toggle("打包 Assets/StellarNetLiteGenerated 服务端注册表") { value = opts.IncludeGeneratedRegistries };
+            var genToggle = new Toggle("打包静态服务端注册表与唯一 ServerAutoBootstrap.cs") { value = opts.IncludeGeneratedRegistries };
             genToggle.style.fontSize = 12f;
-            var bizTargetDrop = new PopupField<string>("业务代码归属", new List<string> { "Host (编译进主服)", "Hotfix (编译进热更 DLL)" }, opts.BusinessTarget == ServerBusinessTarget.Hotfix ? 1 : 0);
-            bizTargetDrop.style.fontSize = 12f;
             var ridChoices = new List<string> { "portable", "win-x64", "linux-x64" };
             var ridDrop = new PopupField<string>("发布目标平台", ridChoices, Math.Max(0, ridChoices.IndexOf(opts.TargetRuntime)));
             ridDrop.style.fontSize = 12f;
@@ -911,7 +936,6 @@ namespace StellarNet.Lite.Editor.ControlCenter
             expCard.Add(outDirField);
             expCard.Add(bizDirsField);
             expCard.Add(genToggle);
-            expCard.Add(bizTargetDrop);
             expCard.Add(ridDrop);
 
             Func<ServerExportOptions> collectOpts = () =>
@@ -921,7 +945,6 @@ namespace StellarNet.Lite.Editor.ControlCenter
                     OutputDirectory = outDirField.value.Trim(),
                     BusinessSourceDirs = bizDirsField.value.Trim(),
                     IncludeGeneratedRegistries = genToggle.value,
-                    BusinessTarget = bizTargetDrop.index == 1 ? ServerBusinessTarget.Hotfix : ServerBusinessTarget.Host,
                     TargetRuntime = ridDrop.value
                 };
                 o.Save();
@@ -941,11 +964,6 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 ServerExportResult r = ServerExporter.ExportServerProject(collectOpts());
                 SetBanner(r.Message, r.Success);
             }));
-            expRow.Add(CreateSecondaryButton("启动开发态控制台服", () =>
-            {
-                bool ok = StellarNetSampleBuilder.LaunchPureCSharpConsoleServer(out string info);
-                SetBanner(info, ok);
-            }));
             expRow.Add(CreateSecondaryButton("打开导出目录", () =>
             {
                 string dir = outDirField.value.Trim();
@@ -955,8 +973,8 @@ namespace StellarNet.Lite.Editor.ControlCenter
             expCard.Add(expRow);
             _contentHost.Add(expCard);
 
-            // 3. 热更发布小工具（仅在启用 Core Hotfix 时显示）
-            if (prof.EnableCoreHotfix)
+            // 3. 热更发布小工具（仅在配置中心勾选 EnableHotfix 时显示）
+            if (prof.EnableHotfix)
             {
                 var hfCard = CreateSectionCard("热更发布小工具 (Hotfix Publisher)");
                 var hfDesc = new Label("编译最新热更 DLL 并自动复制至 Hotfix/ 与 Publish/*/Hotfix/。在运行中的 C# 控制台服务端输入 `hotfix` 即可零断线加载最新版本，或粘贴下方完整版本命令精准更新。");
@@ -1125,9 +1143,7 @@ namespace StellarNet.Lite.Editor.ControlCenter
         {
             var prof = ServerExporter.LoadProjectServerProfile();
 
-            if (prof.EnableLockstep || prof.EnableStateSync || prof.EnableRoomLobby)
-            {
-                var roomCard = CreateSectionCard("房间玩法组件 (Protocol + ServerRoomComponent + ClientRoomComponent)");
+            var roomCard = CreateSectionCard("房间玩法组件 (Protocol + ServerRoomComponent + ClientRoomComponent)");
                 var featName = new TextField("玩法名称") { value = "BattleArena" };
                 featName.style.fontSize = 12f;
                 var modes = new List<string>();
@@ -1146,7 +1162,6 @@ namespace StellarNet.Lite.Editor.ControlCenter
                 }));
                 roomCard.Add(rRow);
                 _contentHost.Add(roomCard);
-            }
 
             var modCard = CreateSectionCard("全局业务模块 (Protocol + ServerModule + ClientModule)");
             var modName = new TextField("模块名称") { value = "Mail" };

@@ -14,14 +14,9 @@ using UnityEngine;
 
 namespace StellarNet.Lite.Editor.ServerExport
 {
-    public enum ServerBusinessTarget
-    {
-        Host = 0,
-        Hotfix = 1
-    }
-
     /// <summary>
-    /// 服务端导出目录与业务源码配置（服务模块、端口、传输协议、数据库均以配置中心 JSON 为单一事实来源，不在此重复配置）。
+    /// 服务端导出目录与目标平台配置。
+    /// 能力开关、传输协议、端口、数据库与是否启用 Hotfix 均由配置中心 JSON（server_profile.json / netconfig.json / database_config.json）唯一决定。
     /// </summary>
     [Serializable]
     public sealed class ServerExportOptions
@@ -32,7 +27,6 @@ namespace StellarNet.Lite.Editor.ServerExport
         public string OutputDirectory = string.Empty;
         public string BusinessSourceDirs = DefaultAutoScanDirs;
         public bool IncludeGeneratedRegistries = true;
-        public ServerBusinessTarget BusinessTarget = ServerBusinessTarget.Host;
         public string TargetRuntime = "portable"; // portable | win-x64 | linux-x64
 
         private static string PrefPrefix => $"StellarNet.Export.{Application.productName}.";
@@ -51,7 +45,6 @@ namespace StellarNet.Lite.Editor.ServerExport
                 OutputDirectory = EditorPrefs.GetString(PrefPrefix + "OutDir", defaultOut),
                 BusinessSourceDirs = savedDirs,
                 IncludeGeneratedRegistries = EditorPrefs.GetBool(PrefPrefix + "IncludeGen", true),
-                BusinessTarget = (ServerBusinessTarget)EditorPrefs.GetInt(PrefPrefix + "BizTarget", (int)ServerBusinessTarget.Host),
                 TargetRuntime = EditorPrefs.GetString(PrefPrefix + "Runtime", "portable")
             };
         }
@@ -61,8 +54,38 @@ namespace StellarNet.Lite.Editor.ServerExport
             EditorPrefs.SetString(PrefPrefix + "OutDir", OutputDirectory ?? string.Empty);
             EditorPrefs.SetString(PrefPrefix + "BizDirs", BusinessSourceDirs ?? string.Empty);
             EditorPrefs.SetBool(PrefPrefix + "IncludeGen", IncludeGeneratedRegistries);
-            EditorPrefs.SetInt(PrefPrefix + "BizTarget", (int)BusinessTarget);
             EditorPrefs.SetString(PrefPrefix + "Runtime", TargetRuntime ?? "portable");
+        }
+    }
+
+    public sealed class FeatureParityItem
+    {
+        public string Key;
+        public string DisplayName;
+        public bool IsServerOnly;
+        public bool IsAlwaysOnCore;
+        public bool EnabledInProfile;
+        public bool UsedByClient;
+        public bool UsedByServer;
+
+        public bool HasClientServerMismatch => !IsAlwaysOnCore && !IsServerOnly && UsedByClient && !EnabledInProfile;
+    }
+
+    public sealed class FeatureParityReport
+    {
+        public int ScannedFiles;
+        public readonly List<FeatureParityItem> Items = new List<FeatureParityItem>();
+
+        public bool HasAnyMismatch
+        {
+            get
+            {
+                for (int i = 0; i < Items.Count; i++)
+                {
+                    if (Items[i].HasClientServerMismatch) return true;
+                }
+                return false;
+            }
         }
     }
 
@@ -87,8 +110,10 @@ namespace StellarNet.Lite.Editor.ServerExport
     }
 
     /// <summary>
-    /// 按配置中心 (server_profile.json / netconfig.json / database_config.json) 执行物理裁剪导出的 .NET 8 服务端导出器。
-    /// 例：配置为「仅帧同步」时，仅导出与编译 Lockstep 扩展及必要核心，物理剔除 StateSync / ObjectSync / HTTP / Demo 与未使用的数据库驱动包。
+    /// StellarNet Lite 2.1 三层清晰架构 .NET 8 服务端导出器：
+    /// 1) Core 底座（传输/会话/房间/登录鉴权/房间调度/心跳监控）永远双端常驻，不裁剪；
+    /// 2) 双端对称能力包（Lockstep / StateSync / ObjectSync / Replay / HttpWeakNet）严格校验客户端引用与服务端配置一致；
+    /// 3) 统一生成唯一一份 ServerAutoBootstrap.cs 完成全部协议/模块/房间组件注册（Host 直编与 Hotfix DLL 模式架构完全统一）。
     /// </summary>
     public static class ServerExporter
     {
@@ -97,7 +122,9 @@ namespace StellarNet.Lite.Editor.ServerExport
         private static readonly HashSet<string> UnityOnlyGeneratedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "NetPrefabConsts.cs",
-            "AutoRuntimeFeatureRegistry.cs"
+            "AutoRuntimeFeatureRegistry.cs",
+            "AutoMessageMetaRegistry.cs",
+            "AutoRegistry.cs"
         };
 
         public static string ProjectNetConfigDir => Path.Combine(Application.streamingAssetsPath, "NetConfig");
@@ -157,7 +184,128 @@ namespace StellarNet.Lite.Editor.ServerExport
         }
 
         /// <summary>
-        /// 按配置中心单一事实来源执行物理裁剪导出。
+        /// 扫描项目代码并生成「客户端 ↔ 服务端双端能力一致性报告」。
+        /// </summary>
+        public static FeatureParityReport InspectFeatureParity(ServerProfileConfig profile)
+        {
+            profile = profile ?? new ServerProfileConfig();
+            var report = new FeatureParityReport();
+
+            bool cLockstep = false, sLockstep = false;
+            bool cStateSync = false, sStateSync = false;
+            bool cObjectSync = false, sObjectSync = false;
+            bool cReplay = false, sReplay = false;
+            bool cHttp = false, sHttp = false;
+            bool sPersistence = false;
+
+            string assetsDir = Application.dataPath;
+            if (Directory.Exists(assetsDir))
+            {
+                foreach (string file in Directory.GetFiles(assetsDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    string norm = file.Replace('\\', '/');
+                    if (norm.IndexOf("/Samples/", StringComparison.OrdinalIgnoreCase) >= 0
+                        || norm.IndexOf("/Editor/", StringComparison.OrdinalIgnoreCase) >= 0
+                        || norm.IndexOf("/StellarNetLiteGenerated/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        continue;
+                    }
+
+                    report.ScannedFiles++;
+                    string text;
+                    try { text = File.ReadAllText(file, Encoding.UTF8); }
+                    catch { continue; }
+
+                    bool isClientSide = LooksLikeUnityClientOrEditorScript(file, text);
+                    bool isServerSide = !isClientSide;
+                    bool isShared = norm.IndexOf("/Shared/", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    if (text.Contains("StellarNet.Lite.Lockstep") || text.Contains("Fix64") || text.Contains("ILockstepSimulation"))
+                    {
+                        if (isClientSide || isShared) cLockstep = true;
+                        if (isServerSide || isShared) sLockstep = true;
+                    }
+                    if (text.Contains("StellarNet.Lite.StateSync") || text.Contains("SpatialGridAoi") || text.Contains("StateQuantizer") || text.Contains("PredictionReconciliationBuffer"))
+                    {
+                        if (isClientSide || isShared) cStateSync = true;
+                        if (isServerSide || isShared) sStateSync = true;
+                    }
+                    if (text.Contains("ServerObjectSyncComponent") || text.Contains("ClientObjectSyncComponent") || text.Contains("NetTransformView") || text.Contains("NetAnimatorView") || text.Contains("StellarNet.Lite.Shared.ObjectSync"))
+                    {
+                        if (isClientSide || isShared) cObjectSync = true;
+                        if (isServerSide || isShared) sObjectSync = true;
+                    }
+                    if (text.Contains("ServerReplayModule") || text.Contains("ClientReplayPlayer") || text.Contains("ClientReplayModule") || text.Contains("ReplayRoomRecordingService"))
+                    {
+                        if (isClientSide || isShared) cReplay = true;
+                        if (isServerSide || isShared) sReplay = true;
+                    }
+                    if (text.Contains("StellarNet.Lite.HttpWeakNet") || text.Contains("StellarNetHttpClient") || text.Contains("HttpWeakNetRouter") || text.Contains("[HttpRoute"))
+                    {
+                        if (isClientSide || isShared) cHttp = true;
+                        if (isServerSide || isShared) sHttp = true;
+                    }
+                    if (text.Contains("StellarNet.Lite.Server.Persistence") || text.Contains("IEntityDocument") || text.Contains("IRepository<"))
+                    {
+                        sPersistence = true;
+                    }
+                }
+            }
+
+            report.Items.Add(new FeatureParityItem { Key = "Core", DisplayName = "Core 底座（传输 / 登录鉴权 / 房间调度 / 心跳）", IsAlwaysOnCore = true, EnabledInProfile = true, UsedByClient = true, UsedByServer = true });
+            report.Items.Add(new FeatureParityItem { Key = "Lockstep", DisplayName = "Lockstep 帧同步", EnabledInProfile = profile.EnableLockstep, UsedByClient = cLockstep, UsedByServer = sLockstep });
+            report.Items.Add(new FeatureParityItem { Key = "StateSync", DisplayName = "StateSync 状态同步", EnabledInProfile = profile.EnableStateSync, UsedByClient = cStateSync, UsedByServer = sStateSync });
+            report.Items.Add(new FeatureParityItem { Key = "ObjectSync", DisplayName = "ObjectSync 实体同步", EnabledInProfile = profile.EnableObjectSync, UsedByClient = cObjectSync, UsedByServer = sObjectSync });
+            report.Items.Add(new FeatureParityItem { Key = "Replay", DisplayName = "Replay 录像回放", EnabledInProfile = profile.EnableReplay, UsedByClient = cReplay, UsedByServer = sReplay });
+            report.Items.Add(new FeatureParityItem { Key = "HttpWeakNet", DisplayName = "HttpWeakNet 弱联网", EnabledInProfile = profile.EnableHttpWeakNet, UsedByClient = cHttp, UsedByServer = sHttp });
+            report.Items.Add(new FeatureParityItem { Key = "Persistence", DisplayName = "Persistence 数据库", IsServerOnly = true, EnabledInProfile = profile.EnablePersistence, UsedByClient = false, UsedByServer = sPersistence });
+            return report;
+        }
+
+        /// <summary>
+        /// 按项目实际客户端与服务端代码，自动勾选对应能力，保证双端一致。
+        /// </summary>
+        public static bool AutoDetectUsedPluginsFromProject(ServerProfileConfig target, out string reportText)
+        {
+            if (target == null)
+            {
+                reportText = "配置对象为空";
+                return false;
+            }
+
+            FeatureParityReport parity = InspectFeatureParity(target);
+            if (parity.ScannedFiles == 0)
+            {
+                reportText = "未在 Assets/ 中发现业务脚本（已自动排除 Samples 与 Editor），保持当前配置不变。";
+                return false;
+            }
+
+            bool anyOptional = false;
+            foreach (var item in parity.Items)
+            {
+                if (item.IsAlwaysOnCore) continue;
+                bool used = item.UsedByClient || item.UsedByServer;
+                if (used) anyOptional = true;
+
+                switch (item.Key)
+                {
+                    case "Lockstep": target.EnableLockstep = used; break;
+                    case "StateSync": target.EnableStateSync = used; break;
+                    case "ObjectSync": target.EnableObjectSync = used; break;
+                    case "Replay": target.EnableReplay = used; break;
+                    case "HttpWeakNet": target.EnableHttpWeakNet = used; break;
+                    case "Persistence": target.EnablePersistence = used; break;
+                }
+            }
+
+            reportText = anyOptional
+                ? $"已扫描 {parity.ScannedFiles} 个业务脚本并对齐双端能力: {string.Join(" + ", target.GetEnabledPluginNames())}"
+                : $"已扫描 {parity.ScannedFiles} 个业务脚本，仅使用 Core 底座（登录/房间/传输），可选能力已清空。";
+            return true;
+        }
+
+        /// <summary>
+        /// 按双端统一能力清单导出独立 .NET 8 服务端工程。
         /// </summary>
         public static ServerExportResult ExportServerProject(ServerExportOptions options)
         {
@@ -181,56 +329,86 @@ namespace StellarNet.Lite.Editor.ServerExport
             ServerProfileConfig profile = LoadProjectServerProfile();
             DatabaseConfig dbConfig = LoadProjectDatabaseConfig();
 
+            // 双端一致性自动守卫：如果客户端代码已引用了某个能力包，导出服务端时必定补齐对应能力，绝不出现客户端发包、服务端无处理。
+            FeatureParityReport parity = InspectFeatureParity(profile);
+            var autoSynced = new List<string>();
+            foreach (var item in parity.Items)
+            {
+                if (!item.HasClientServerMismatch) continue;
+                switch (item.Key)
+                {
+                    case "Lockstep": profile.EnableLockstep = true; autoSynced.Add("Lockstep"); break;
+                    case "StateSync": profile.EnableStateSync = true; autoSynced.Add("StateSync"); break;
+                    case "ObjectSync": profile.EnableObjectSync = true; autoSynced.Add("ObjectSync"); break;
+                    case "Replay": profile.EnableReplay = true; autoSynced.Add("Replay"); break;
+                    case "HttpWeakNet": profile.EnableHttpWeakNet = true; autoSynced.Add("HttpWeakNet"); break;
+                }
+            }
+            if (autoSynced.Count > 0)
+            {
+                NetLogger.LogInfo("ServerExporter", $"双端一致性自动补齐：检测到客户端引用了 [{string.Join(", ", autoSynced)}]，已同步装配服务端对应模块。");
+            }
+
             try
             {
                 string destRoot = Path.GetFullPath(options.OutputDirectory);
                 Directory.CreateDirectory(destRoot);
 
-                // 清理旧的裁剪目录，确保切换模式不残留多余源码
+                // 清理旧目录，保证每次导出干净无历史残留
                 TryDeleteDir(Path.Combine(destRoot, "Extensions"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHost", "Samples"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHost", "GameBusiness"));
                 TryDeleteDir(Path.Combine(destRoot, "ServerHost", "GameGenerated"));
-                TryDeleteDir(Path.Combine(destRoot, "ServerHotfix", "GameBusiness"));
-                TryDeleteDir(Path.Combine(destRoot, "ServerHotfix", "GameGenerated"));
+                TryDeleteDir(Path.Combine(destRoot, "ServerHotfix"));
 
-                // 1. 拷贝纯 C# 运行时核心（Shared / Server / Transports）
+                // 1. 拷贝 Core 纯 C# 运行时底座（Shared / Server / Transports）
                 string destRuntime = Path.Combine(destRoot, "Runtime");
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Shared"), Path.Combine(destRuntime, "Shared"));
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Server"), Path.Combine(destRuntime, "Server"));
                 CopyDirectoryFiltered(Path.Combine(packageRoot, "Runtime", "Transports"), Path.Combine(destRuntime, "Transports"));
 
-                // 2. 按插件清单物理拷贝选中的扩展（未启用插件彻底不导出、不编译）
-                // 若项目业务代码直接使用了 C2S_Login / ServerRoomComponent / StellarNetAppManager，自动补齐核心登录与房间流扩展，避免客户端卡在登录鉴权
-                bool effectiveRoomLobby = profile.EnableRoomLobby || ProjectUsesCoreLoginOrRoomFlow();
-                if (effectiveRoomLobby && !profile.EnableRoomLobby)
-                {
-                    NetLogger.LogInfo("ServerExporter", "检测到项目业务代码使用了登录/房间核心流（C2S_Login / ServerRoomComponent），已自动装配 DefaultGameFlow + RoomFlow + NetworkMonitoring。");
-                }
-
+                // 2. 拷贝 Core 内置核心流（登录鉴权 + 房间流 + 心跳，永远常驻）+ 选中的可选能力包
                 string destExt = Path.Combine(destRoot, "Extensions");
                 var includedExtensions = new List<string>();
-                void CopyIfEnabled(bool enabled, string extName)
+                void CopyExt(string extName)
                 {
-                    if (!enabled) return;
                     CopyExtensionServerAndShared(packageRoot, destExt, extName);
                     includedExtensions.Add(extName);
                 }
 
-                CopyIfEnabled(profile.EnableLockstep, "Lockstep");
-                CopyIfEnabled(profile.EnableStateSync, "StateSync");
-                CopyIfEnabled(profile.EnableHttpWeakNet, "HttpWeakNet");
-                CopyIfEnabled(effectiveRoomLobby, "DefaultGameFlow");
-                CopyIfEnabled(effectiveRoomLobby, "RoomFlow");
-                CopyIfEnabled(effectiveRoomLobby, "NetworkMonitoring");
-                CopyIfEnabled(profile.EnableObjectSync, "ObjectSync");
-                CopyIfEnabled(profile.EnableReplay, "Replay");
+                // Core 必选流（保证与客户端 StellarNetAppManager 100% 互通）
+                CopyExt("DefaultGameFlow");
+                CopyExt("RoomFlow");
+                CopyExt("NetworkMonitoring");
 
-                // 3. 拷贝 ServerHost 框架（按启用插件与 Demo 开关物理裁剪 Samples 目录）
-                CopyServerHostPruned(Path.Combine(templateRoot, "ServerHost"), Path.Combine(destRoot, "ServerHost"), profile);
-                CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHotfix"), Path.Combine(destRoot, "ServerHotfix"));
+                // 双端对称可选能力包
+                if (profile.EnableLockstep) CopyExt("Lockstep");
+                if (profile.EnableStateSync) CopyExt("StateSync");
+                if (profile.EnableObjectSync) CopyExt("ObjectSync");
+                if (profile.EnableReplay) CopyExt("Replay");
+                if (profile.EnableHttpWeakNet) CopyExt("HttpWeakNet");
 
-                // 4. 按 Persistence 插件与数据库驱动物理裁剪数据库源码
+                // 3. 拷贝 ServerHost（只含核心宿主与可选数据库引导，绝不混入官方 Demo 端口与代码）
+                CopyServerHostClean(Path.Combine(templateRoot, "ServerHost"), Path.Combine(destRoot, "ServerHost"), profile);
+
+                if (profile.EnableHotfix)
+                {
+                    CopyDirectoryFiltered(Path.Combine(templateRoot, "ServerHotfix"), Path.Combine(destRoot, "ServerHotfix"));
+                    string exportedHotfixCsproj = Path.Combine(destRoot, "ServerHotfix", "StellarNet.ServerHotfix.csproj");
+                    if (File.Exists(exportedHotfixCsproj))
+                    {
+                        string hfText = File.ReadAllText(exportedHotfixCsproj, Encoding.UTF8);
+                        if (!hfText.Contains("STELLARNET_SERVER_ONLY"))
+                        {
+                            hfText = hfText.Replace(
+                                "<AssemblyName>StellarNet.ServerHotfix</AssemblyName>",
+                                "<AssemblyName>StellarNet.ServerHotfix</AssemblyName>\n    <DefineConstants>$(DefineConstants);STELLARNET_SERVER_ONLY</DefineConstants>");
+                            File.WriteAllText(exportedHotfixCsproj, hfText, new UTF8Encoding(false));
+                        }
+                    }
+                }
+
+                // 4. 拷贝数据库驱动（仅包含所选 Provider）
                 if (profile.EnablePersistence)
                 {
                     CopyPersistenceProvidersPruned(Path.Combine(templateRoot, "PersistenceProviders"), Path.Combine(destRoot, "PersistenceProviders"), dbConfig.Provider);
@@ -243,24 +421,11 @@ namespace StellarNet.Lite.Editor.ServerExport
                 string dockerSrc = Path.Combine(templateRoot, "Dockerfile");
                 if (File.Exists(dockerSrc)) File.Copy(dockerSrc, Path.Combine(destRoot, "Dockerfile"), true);
 
-                // 5. 动态生成精准裁剪后的 StellarNet.ServerHost.csproj（只包含选中插件与对应 NuGet！）
-                WritePrunedServerHostCsproj(Path.Combine(destRoot, "ServerHost", "StellarNet.ServerHost.csproj"), profile, effectiveRoomLobby, dbConfig.Provider, includedExtensions);
+                // 5. 生成精准裁剪后的 StellarNet.ServerHost.csproj
+                WritePrunedServerHostCsproj(Path.Combine(destRoot, "ServerHost", "StellarNet.ServerHost.csproj"), profile, dbConfig.Provider, includedExtensions);
 
-                string exportedHotfixCsproj = Path.Combine(destRoot, "ServerHotfix", "StellarNet.ServerHotfix.csproj");
-                if (File.Exists(exportedHotfixCsproj))
-                {
-                    string hfText = File.ReadAllText(exportedHotfixCsproj, Encoding.UTF8);
-                    if (!hfText.Contains("STELLARNET_SERVER_ONLY"))
-                    {
-                        hfText = hfText.Replace(
-                            "<AssemblyName>StellarNet.ServerHotfix</AssemblyName>",
-                            "<AssemblyName>StellarNet.ServerHotfix</AssemblyName>\n    <DefineConstants>$(DefineConstants);STELLARNET_SERVER_ONLY</DefineConstants>");
-                        File.WriteAllText(exportedHotfixCsproj, hfText, new UTF8Encoding(false));
-                    }
-                }
-
-                // 6. 拷贝当前 Unity 工程的纯 C# 业务代码（默认自动扫描 Assets 下所有纯 C# 服务端/共享脚本，跳过 Client/Editor/Samples）
-                string businessRootName = options.BusinessTarget == ServerBusinessTarget.Hotfix ? "ServerHotfix" : "ServerHost";
+                // 6. 拷贝当前项目纯 C# 业务代码（EnableHotfix=false -> ServerHost/GameBusiness；true -> ServerHotfix/GameBusiness）
+                string businessRootName = profile.EnableHotfix ? "ServerHotfix" : "ServerHost";
                 string destBusinessDir = Path.Combine(destRoot, businessRootName, "GameBusiness");
                 int exportedBiz = 0;
                 int skippedUnity = 0;
@@ -280,7 +445,7 @@ namespace StellarNet.Lite.Editor.ServerExport
                     CopyPureCSharpBusinessFiles(srcDir, Path.Combine(destBusinessDir, SanitizeFolderSegment(rel)), ref exportedBiz, ref skippedUnity);
                 }
 
-                // 7. 拷贝静态生成服务端注册表（先确保分片注册表已按扩展拆分并同步最新代码；再按 Host/Hotfix 目标自动装配）
+                // 7. 拷贝分片注册表并生成唯一一份 ServerAutoBootstrap.cs（统一 Host 与 Hotfix 两种模式的注册入口）
                 int exportedGen = 0;
                 if (options.IncludeGeneratedRegistries)
                 {
@@ -298,14 +463,7 @@ namespace StellarNet.Lite.Editor.ServerExport
                     if (Directory.Exists(genSrc))
                     {
                         string genDest = Path.Combine(destRoot, businessRootName, "GameGenerated");
-                        CopyServerGeneratedRegistries(
-                            genSrc,
-                            genDest,
-                            profile,
-                            effectiveRoomLobby,
-                            options.BusinessTarget == ServerBusinessTarget.Hotfix,
-                            ref exportedGen,
-                            ref skippedUnity);
+                        CopyServerGeneratedRegistriesAndBootstrap(genSrc, genDest, profile, ref exportedGen, ref skippedUnity);
                     }
                 }
 
@@ -322,15 +480,15 @@ namespace StellarNet.Lite.Editor.ServerExport
                 profile.SaveToDirectory(destConfig);
                 File.WriteAllText(Path.Combine(destConfig, "database_config.json"), JsonConvert.SerializeObject(dbConfig, Formatting.Indented), new UTF8Encoding(false));
 
-                // 9. 生成快捷启动脚本（直接读 Config/server_profile.json，不再硬编码重复参数）
+                // 9. 生成快捷启动脚本
                 string runBat = "@echo off\r\nchcp 65001 >nul\r\ndotnet run --project ServerHost\\StellarNet.ServerHost.csproj -- --config-dir Config %*\r\n";
                 File.WriteAllText(Path.Combine(destRoot, "run-server.bat"), runBat, new UTF8Encoding(false));
 
                 string runSh = "#!/usr/bin/env sh\nset -e\ndotnet run --project ServerHost/StellarNet.ServerHost.csproj -- --config-dir Config \"$@\"\n";
                 File.WriteAllText(Path.Combine(destRoot, "run-server.sh"), runSh, new UTF8Encoding(false));
 
-                string pluginSummary = string.Join(" + ", profile.GetEnabledPluginNames());
-                string summary = $"导出完成: {destRoot} | 插件: [{pluginSummary}] | 业务源码: {exportedBiz} | 注册表: {exportedGen}";
+                string modeLabel = profile.EnableHotfix ? "Hotfix DLL" : "Host 直编";
+                string summary = $"导出完成 ({modeLabel}): {destRoot} | 能力: [{string.Join(" + ", profile.GetEnabledPluginNames())}] | 业务源码: {exportedBiz} | 注册表: {exportedGen}";
                 NetLogger.LogInfo("ServerExporter", summary);
                 return new ServerExportResult
                 {
@@ -351,7 +509,7 @@ namespace StellarNet.Lite.Editor.ServerExport
         }
 
         /// <summary>
-        /// 编译新版热更 DLL（同步最新热更业务代码 -> 生成带时间戳版本副本 + 覆盖默认 StellarNet.ServerHotfix.dll -> 返回控制台更新命令）。
+        /// 编译新版热更 DLL（仅在配置中心启用 EnableHotfix 时使用）。
         /// </summary>
         public static HotfixBuildResult BuildHotfixDll(string exportedServerDir, bool syncBusinessCodeFirst = true)
         {
@@ -363,14 +521,14 @@ namespace StellarNet.Lite.Editor.ServerExport
             string hotfixCsproj = Path.Combine(exportedServerDir, "ServerHotfix", "StellarNet.ServerHotfix.csproj");
             if (!File.Exists(hotfixCsproj))
             {
-                return new HotfixBuildResult { Success = false, Message = $"未找到热更工程: {hotfixCsproj}" };
+                return new HotfixBuildResult { Success = false, Message = "当前导出目录未启用 ALC 热更模式，请先在「能力与配置」勾选「ALC 业务热更新」并重新导出。" };
             }
 
-            // 可选先同步最新业务源码与生成注册表到 ServerHotfix
             if (syncBusinessCodeFirst)
             {
                 var opts = ServerExportOptions.LoadSaved();
-                if (opts.BusinessTarget == ServerBusinessTarget.Hotfix && !string.IsNullOrWhiteSpace(opts.BusinessSourceDirs))
+                ServerProfileConfig prof = LoadProjectServerProfile();
+                if (!string.IsNullOrWhiteSpace(opts.BusinessSourceDirs))
                 {
                     string destBiz = Path.Combine(exportedServerDir, "ServerHotfix", "GameBusiness");
                     TryDeleteDir(destBiz);
@@ -386,19 +544,19 @@ namespace StellarNet.Lite.Editor.ServerExport
                             CopyPureCSharpBusinessFiles(srcDir, Path.Combine(destBiz, SanitizeFolderSegment(rel)), ref expCount, ref skipCount);
                         }
                     }
+                }
 
-                    if (opts.IncludeGeneratedRegistries)
+                if (opts.IncludeGeneratedRegistries)
+                {
+                    string genSrc = Path.Combine(Application.dataPath, "StellarNetLiteGenerated");
+                    LiteProtocolScanner.ManualRun();
+                    if (Directory.Exists(genSrc))
                     {
-                        string genSrc = Path.Combine(Application.dataPath, "StellarNetLiteGenerated");
-                        if (Directory.Exists(genSrc))
-                        {
-                            ServerProfileConfig prof = LoadProjectServerProfile();
-                            bool effRoomLobby = prof.EnableRoomLobby || ProjectUsesCoreLoginOrRoomFlow();
-                            string destGen = Path.Combine(exportedServerDir, "ServerHotfix", "GameGenerated");
-                            TryDeleteDir(destGen);
-                            int genExp = 0, genSkip = 0;
-                            CopyServerGeneratedRegistries(genSrc, destGen, prof, effRoomLobby, isHotfixTarget: true, ref genExp, ref genSkip);
-                        }
+                        string destGen = Path.Combine(exportedServerDir, "ServerHotfix", "GameGenerated");
+                        TryDeleteDir(destGen);
+                        int genExp = 0, genSkip = 0;
+                        prof.EnableHotfix = true;
+                        CopyServerGeneratedRegistriesAndBootstrap(genSrc, destGen, prof, ref genExp, ref genSkip);
                     }
                 }
             }
@@ -430,13 +588,11 @@ namespace StellarNet.Lite.Editor.ServerExport
                         return new HotfixBuildResult { Success = false, Message = $"编译热更 DLL 失败 (Exit={proc.ExitCode}): {stderr}\n{stdout}" };
                     }
 
-                    // 生成带时间戳的独立版本号副本，方便服务端控制台精准切换与回滚
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                     string versionedName = $"StellarNet.ServerHotfix_{stamp}.dll";
                     string versionedPath = Path.Combine(outHotfixDir, versionedName);
                     File.Copy(mainDll, versionedPath, true);
 
-                    // 同步复制一份到 Publish/*/Hotfix 目录（若已发布，控制台直接输入 `hotfix` 即可立即生效！）
                     string publishRoot = Path.Combine(exportedServerDir, "Publish");
                     if (Directory.Exists(publishRoot))
                     {
@@ -456,7 +612,7 @@ namespace StellarNet.Lite.Editor.ServerExport
                         DllPath = mainDll,
                         VersionedDllPath = versionedPath,
                         ConsoleCommand = cmd,
-                        Message = $"热更 DLL 已编译: {versionedName}（服务端控制台直接输入 `hotfix` 或复制完整命令即可零断线热切）"
+                        Message = $"热更 DLL 已编译: {versionedName}（服务端控制台直接输入 `hotfix` 即可零断线切换）"
                     };
                 }
             }
@@ -502,95 +658,9 @@ namespace StellarNet.Lite.Editor.ServerExport
             return Directory.Exists(fallback) ? fallback : string.Empty;
         }
 
-        #region ==================== 物理裁剪辅助实现 ====================
+        #region ==================== 内部导出与唯一自动引导生成 ====================
 
-        /// <summary>
-        /// 自动扫描当前 Unity 工程中的业务 C# 代码（排除 Samples、Editor 与生成目录），自动识别项目实际使用到的框架插件。
-        /// </summary>
-        public static bool AutoDetectUsedPluginsFromProject(ServerProfileConfig target, out string report)
-        {
-            if (target == null)
-            {
-                report = "配置对象为空";
-                return false;
-            }
-
-            bool useLockstep = false;
-            bool useStateSync = false;
-            bool useHttp = false;
-            bool useRoomLobby = false;
-            bool useObjectSync = false;
-            bool useReplay = false;
-            bool usePersistence = false;
-            int scannedFiles = 0;
-
-            string assetsDir = Application.dataPath;
-            if (Directory.Exists(assetsDir))
-            {
-                foreach (string file in Directory.GetFiles(assetsDir, "*.cs", SearchOption.AllDirectories))
-                {
-                    string norm = file.Replace('\\', '/');
-                    if (norm.IndexOf("/Samples/", StringComparison.OrdinalIgnoreCase) >= 0
-                        || norm.IndexOf("/Editor/", StringComparison.OrdinalIgnoreCase) >= 0
-                        || norm.IndexOf("/StellarNetLiteGenerated/", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        continue;
-                    }
-
-                    scannedFiles++;
-                    string text;
-                    try { text = File.ReadAllText(file, Encoding.UTF8); }
-                    catch { continue; }
-
-                    if (text.Contains("StellarNet.Lite.Lockstep") || text.Contains("Fix64") || text.Contains("ILockstepSimulation")) useLockstep = true;
-                    if (text.Contains("StellarNet.Lite.StateSync") || text.Contains("SpatialGridAoi") || text.Contains("StateQuantizer")) useStateSync = true;
-                    if (text.Contains("StellarNet.Lite.HttpWeakNet") || text.Contains("[HttpRoute")) useHttp = true;
-                    if (text.Contains("ServerRoomSettingsComponent")
-                        || text.Contains("ServerLobbyModule")
-                        || text.Contains("ServerUserModule")
-                        || text.Contains("ServerRoomModule")
-                        || text.Contains("C2S_Login")
-                        || text.Contains("S2C_LoginResult")
-                        || text.Contains("C2S_CreateRoom")
-                        || text.Contains("C2S_JoinRoom")
-                        || text.Contains("C2S_JoinOrCreateRoom")
-                        || text.Contains("S2C_RoomSetupResult")
-                        || text.Contains("ServerRoomComponent")
-                        || text.Contains("StellarNetAppManager"))
-                    {
-                        useRoomLobby = true;
-                    }
-                    if (text.Contains("ServerObjectSyncComponent") || text.Contains("StellarNet.Lite.Shared.ObjectSync")) useObjectSync = true;
-                    if (text.Contains("ServerReplayModule") || text.Contains("ServerReplayStorage") || text.Contains("ReplayRoomRecordingService")) useReplay = true;
-                    if (text.Contains("StellarNet.Lite.Server.Persistence") || text.Contains("IEntityDocument") || text.Contains("IRepository<")) usePersistence = true;
-                }
-            }
-
-            if (scannedFiles == 0)
-            {
-                report = "未在 Assets/ 中发现业务脚本（已自动排除 Samples 与 Editor），保持当前插件勾选不变。";
-                return false;
-            }
-
-            bool anyDetected = useLockstep || useStateSync || useHttp || useRoomLobby || useObjectSync || useReplay || usePersistence;
-            if (!anyDetected)
-            {
-                report = $"已扫描 {scannedFiles} 个业务脚本，未检测到特定扩展引用，保留 Core 底座及当前勾选。";
-                return false;
-            }
-
-            target.EnableLockstep = useLockstep;
-            target.EnableStateSync = useStateSync;
-            target.EnableHttpWeakNet = useHttp;
-            target.EnableRoomLobby = useRoomLobby;
-            target.EnableObjectSync = useObjectSync;
-            target.EnableReplay = useReplay;
-            target.EnablePersistence = usePersistence;
-            report = $"已扫描 {scannedFiles} 个业务脚本，自动匹配所需插件: {string.Join(" + ", target.GetEnabledPluginNames())}";
-            return true;
-        }
-
-        private static void CopyServerHostPruned(string srcHostDir, string destHostDir, ServerProfileConfig profile)
+        private static void CopyServerHostClean(string srcHostDir, string destHostDir, ServerProfileConfig profile)
         {
             Directory.CreateDirectory(destHostDir);
 
@@ -608,12 +678,6 @@ namespace StellarNet.Lite.Editor.ServerExport
             {
                 CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Database"), Path.Combine(destHostDir, "Samples", "Database"));
             }
-            if (profile.IncludeDemoServers)
-            {
-                if (profile.EnableLockstep && profile.EnablePersistence) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Lockstep"), Path.Combine(destHostDir, "Samples", "Lockstep"));
-                if (profile.EnableStateSync) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Hybrid"), Path.Combine(destHostDir, "Samples", "Hybrid"));
-                if (profile.EnableHttpWeakNet && profile.EnablePersistence) CopyDirectoryFiltered(Path.Combine(srcHostDir, "Samples", "Http"), Path.Combine(destHostDir, "Samples", "Http"));
-            }
         }
 
         private static void CopyPersistenceProvidersPruned(string srcDir, string destDir, DatabaseProviderType provider)
@@ -629,57 +693,26 @@ namespace StellarNet.Lite.Editor.ServerExport
             }
         }
 
-        private static bool ProjectUsesCoreLoginOrRoomFlow()
-        {
-            string assetsDir = Application.dataPath;
-            if (!Directory.Exists(assetsDir)) return false;
-
-            foreach (string file in Directory.GetFiles(assetsDir, "*.cs", SearchOption.AllDirectories))
-            {
-                string norm = file.Replace('\\', '/');
-                if (norm.IndexOf("/Samples/", StringComparison.OrdinalIgnoreCase) >= 0
-                    || norm.IndexOf("/Editor/", StringComparison.OrdinalIgnoreCase) >= 0
-                    || norm.IndexOf("/StellarNetLiteGenerated/", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    continue;
-                }
-
-                string text;
-                try { text = File.ReadAllText(file, Encoding.UTF8); }
-                catch { continue; }
-
-                if (text.Contains("C2S_Login")
-                    || text.Contains("S2C_LoginResult")
-                    || text.Contains("C2S_CreateRoom")
-                    || text.Contains("C2S_JoinRoom")
-                    || text.Contains("C2S_JoinOrCreateRoom")
-                    || text.Contains("ServerRoomComponent")
-                    || text.Contains("StellarNetAppManager"))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         private static void WritePrunedServerHostCsproj(
             string csprojPath,
             ServerProfileConfig profile,
-            bool effectiveRoomLobby,
             DatabaseProviderType dbProvider,
             List<string> includedExtensions)
         {
-            var defines = new List<string> { "STELLARNET_SERVER_ONLY" };
+            // 正式导出永远剔除官方 Demo 独立控制台服（7780 / 7785 假端口彻底不存在）
+            var defines = new List<string>
+            {
+                "STELLARNET_SERVER_ONLY",
+                "STELLARNET_NO_LOCKSTEP_DEMO",
+                "STELLARNET_NO_STATESYNC_DEMO",
+                "STELLARNET_NO_HTTP_DEMO"
+            };
             if (!profile.EnableLockstep) defines.Add("STELLARNET_NO_LOCKSTEP");
             if (!profile.EnableStateSync) defines.Add("STELLARNET_NO_STATESYNC");
-            if (!profile.EnablePersistence) defines.Add("STELLARNET_NO_PERSISTENCE");
-            if (!effectiveRoomLobby) defines.Add("STELLARNET_NO_ROOMLOBBY");
             if (!profile.EnableObjectSync) defines.Add("STELLARNET_NO_OBJECTSYNC");
             if (!profile.EnableReplay) defines.Add("STELLARNET_NO_REPLAY");
-            if (!profile.IncludeDemoServers || !profile.EnableLockstep || !profile.EnablePersistence) defines.Add("STELLARNET_NO_LOCKSTEP_DEMO");
-            if (!profile.IncludeDemoServers || !profile.EnableStateSync) defines.Add("STELLARNET_NO_STATESYNC_DEMO");
-            if (!profile.IncludeDemoServers || !profile.EnableHttpWeakNet || !profile.EnablePersistence) defines.Add("STELLARNET_NO_HTTP_DEMO");
+            if (!profile.EnableHttpWeakNet) defines.Add("STELLARNET_NO_HTTP");
+            if (!profile.EnablePersistence) defines.Add("STELLARNET_NO_PERSISTENCE");
             if (!profile.EnablePersistence || dbProvider != DatabaseProviderType.MySql) defines.Add("STELLARNET_NO_MYSQL");
             if (!profile.EnablePersistence || dbProvider != DatabaseProviderType.MongoDb) defines.Add("STELLARNET_NO_MONGODB");
 
@@ -779,25 +812,20 @@ namespace StellarNet.Lite.Editor.ServerExport
             }
         }
 
-        private static void CopyServerGeneratedRegistries(
+        private static void CopyServerGeneratedRegistriesAndBootstrap(
             string srcDir,
             string destDir,
             ServerProfileConfig profile,
-            bool effectiveRoomLobby,
-            bool isHotfixTarget,
             ref int exportedCount,
             ref int skippedCount)
         {
-            bool hasAllLiteExtensions = effectiveRoomLobby && profile.EnableObjectSync && profile.EnableReplay;
             var metaShards = new List<string>();
             var moduleBinderShards = new List<string>();
             var roomBinderShards = new List<string>();
 
-            CopyServerGeneratedRegistriesRecursive(
+            CopyActiveShardsRecursive(
                 srcDir,
                 destDir,
-                hasAllLiteExtensions,
-                effectiveRoomLobby,
                 profile.EnableObjectSync,
                 profile.EnableReplay,
                 metaShards,
@@ -806,29 +834,13 @@ namespace StellarNet.Lite.Editor.ServerExport
                 ref exportedCount,
                 ref skippedCount);
 
-            // 精简模式下（跳过了引用被裁剪扩展的默认聚合器），自动生成一份仅汇总实际导出分片的聚合启动器，
-            // 确保核心登录/房间模块（Lite_DefaultGameFlow / Lite_RoomFlow）与项目业务组件在 .NET 8 服务端 100% 自动注册生效！
-            bool usedPrunedBootstrap = false;
-            if (!hasAllLiteExtensions && (metaShards.Count > 0 || moduleBinderShards.Count > 0 || roomBinderShards.Count > 0))
-            {
-                WritePrunedAggregatorRegistry(destDir, metaShards, moduleBinderShards, roomBinderShards);
-                exportedCount++;
-                usedPrunedBootstrap = true;
-            }
-
-            // 热更模式下自动生成 IServerHotfixEntry，确保热更 DLL 加载时自动完成协议表刷新、未鉴权协议放行与全部模块/组件装配。
-            if (isHotfixTarget && (usedPrunedBootstrap || hasAllLiteExtensions))
-            {
-                WriteAutoGeneratedHotfixEntry(destDir, usedPrunedBootstrap);
-                exportedCount++;
-            }
+            WriteUnifiedServerAutoBootstrap(destDir, profile.EnableHotfix, metaShards, moduleBinderShards, roomBinderShards);
+            exportedCount++;
         }
 
-        private static void CopyServerGeneratedRegistriesRecursive(
+        private static void CopyActiveShardsRecursive(
             string srcDir,
             string destDir,
-            bool hasAllLiteExtensions,
-            bool enableRoomLobby,
             bool enableObjectSync,
             bool enableReplay,
             List<string> metaShards,
@@ -845,42 +857,21 @@ namespace StellarNet.Lite.Editor.ServerExport
                 string text = File.ReadAllText(file, Encoding.UTF8);
                 if (text.Contains("StellarNet.Lite.Client.Core") && !text.Contains("STELLARNET_SERVER_ONLY")) { skippedCount++; continue; }
 
-                if (!hasAllLiteExtensions)
+                // Core 分片（Lite_DefaultGameFlow / Lite_RoomFlow / Lite_NetworkMonitoring）与用户业务分片永远保留；
+                // 仅剔除未启用的可选组件分片（ObjectSync / Replay）。
+                if (!enableObjectSync && (fileName.IndexOf("_Lite_ObjectSync_", StringComparison.OrdinalIgnoreCase) >= 0
+                    || text.Contains("ServerObjectSyncComponent")
+                    || text.Contains("S2C_ObjectSync")))
                 {
-                    if (fileName.Equals("AutoMessageMetaRegistry.cs", StringComparison.OrdinalIgnoreCase)
-                        || fileName.Equals("AutoRegistry.cs", StringComparison.OrdinalIgnoreCase))
-                    {
-                        skippedCount++;
-                        continue;
-                    }
-
-                    // 精准按内置扩展分片裁剪：未勾选的扩展跳过，已勾选的扩展（如 Lite_DefaultGameFlow 登录鉴权）100% 保留！
-                    if (!enableObjectSync && (fileName.IndexOf("_Lite_ObjectSync_", StringComparison.OrdinalIgnoreCase) >= 0
-                        || text.Contains("ServerObjectSyncComponent")
-                        || text.Contains("S2C_ObjectSync")))
-                    {
-                        skippedCount++;
-                        continue;
-                    }
-                    if (!enableReplay && (fileName.IndexOf("_Lite_Replay_", StringComparison.OrdinalIgnoreCase) >= 0
-                        || text.Contains("ServerReplayModule")
-                        || text.Contains("S2C_ReplayList")))
-                    {
-                        skippedCount++;
-                        continue;
-                    }
-                    if (!enableRoomLobby && (fileName.IndexOf("_Lite_DefaultGameFlow_", StringComparison.OrdinalIgnoreCase) >= 0
-                        || fileName.IndexOf("_Lite_RoomFlow_", StringComparison.OrdinalIgnoreCase) >= 0
-                        || fileName.IndexOf("_Lite_NetworkMonitoring_", StringComparison.OrdinalIgnoreCase) >= 0
-                        || text.Contains("ServerUserModule")
-                        || text.Contains("ServerRoomModule")
-                        || text.Contains("ServerLobbyModule")
-                        || text.Contains("ServerRoomSettingsComponent")
-                        || text.Contains("ServerPingModule")))
-                    {
-                        skippedCount++;
-                        continue;
-                    }
+                    skippedCount++;
+                    continue;
+                }
+                if (!enableReplay && (fileName.IndexOf("_Lite_Replay_", StringComparison.OrdinalIgnoreCase) >= 0
+                    || text.Contains("ServerReplayModule")
+                    || text.Contains("S2C_ReplayList")))
+                {
+                    skippedCount++;
+                    continue;
                 }
 
                 Directory.CreateDirectory(destDir);
@@ -895,11 +886,9 @@ namespace StellarNet.Lite.Editor.ServerExport
 
             foreach (string subDir in Directory.GetDirectories(srcDir))
             {
-                CopyServerGeneratedRegistriesRecursive(
+                CopyActiveShardsRecursive(
                     subDir,
                     Path.Combine(destDir, Path.GetFileName(subDir)),
-                    hasAllLiteExtensions,
-                    enableRoomLobby,
                     enableObjectSync,
                     enableReplay,
                     metaShards,
@@ -910,43 +899,54 @@ namespace StellarNet.Lite.Editor.ServerExport
             }
         }
 
-        private static void WritePrunedAggregatorRegistry(
+        /// <summary>
+        /// 统一生成唯一一份 ServerAutoBootstrap.cs：
+        /// - 标准 Host 直编模式：通过 [ModuleInitializer] 在进程启动时自动注册全部协议、白名单、全局模块与房间组件；
+        /// - 热更 Hotfix DLL 模式：同一个文件内附带 ServerAutoHotfixEntry (IServerHotfixEntry)，零断线切换时统一调用本类。
+        /// </summary>
+        private static void WriteUnifiedServerAutoBootstrap(
             string destDir,
+            bool isHotfixMode,
             List<string> metaShards,
             List<string> moduleBinderShards,
             List<string> roomBinderShards)
         {
             Directory.CreateDirectory(destDir);
-            var sb = new StringBuilder(1024);
+            metaShards.Sort(StringComparer.Ordinal);
+            moduleBinderShards.Sort(StringComparer.Ordinal);
+            roomBinderShards.Sort(StringComparer.Ordinal);
+
+            var sb = new StringBuilder(2048);
             sb.AppendLine("using System;");
             sb.AppendLine("using System.Collections.Generic;");
             sb.AppendLine("using StellarNet.Lite.Server.Core;");
             sb.AppendLine("using StellarNet.Lite.Server.Infrastructure;");
             sb.AppendLine("using StellarNet.Lite.Shared.Core;");
+            sb.AppendLine("using StellarNet.Lite.Shared.Infrastructure;");
+            sb.AppendLine("using StellarNet.Lite.Shared.Protocol;");
             if (metaShards.Count > 0) sb.AppendLine("using StellarNet.Lite.Shared.Generated.Protocol.Meta;");
             if (moduleBinderShards.Count > 0) sb.AppendLine("using StellarNet.Lite.Shared.Generated.Binders.GlobalModules;");
             if (roomBinderShards.Count > 0) sb.AppendLine("using StellarNet.Lite.Shared.Generated.Binders.RoomComponents;");
             sb.AppendLine();
-            sb.AppendLine("namespace StellarNet.Lite.Shared.Binders");
+            sb.AppendLine("namespace StellarNet.Lite.Server.Bootstrap");
             sb.AppendLine("{");
             sb.AppendLine("    /// <summary>");
-            sb.AppendLine("    /// 精简插件导出自动生成的纯服务端聚合注册入口（由 .NET 8 ModuleInitializer 启动时自动装配）。");
+            sb.AppendLine("    /// 唯一的服务端静态自动装配入口（由 StellarNet ServerExporter 自动生成）。");
+            sb.AppendLine("    /// 所有已启用协议表、未鉴权白名单、全局模块与房间组件均在此一目了然。");
             sb.AppendLine("    /// </summary>");
-            sb.AppendLine("    public static class PrunedServerAutoBootstrap");
+            sb.AppendLine("    public static class ServerAutoBootstrap");
             sb.AppendLine("    {");
-            sb.AppendLine("        public static void RegisterMetaToHub()");
+            sb.AppendLine("        public static void RegisterProtocols()");
             sb.AppendLine("        {");
-            if (metaShards.Count > 0)
+            sb.AppendLine("            var typeToMeta = new Dictionary<Type, NetMessageMeta>();");
+            sb.AppendLine("            var msgIdToType = new Dictionary<int, Type>();");
+            foreach (string s in metaShards)
             {
-                sb.AppendLine("            var typeToMeta = new Dictionary<Type, NetMessageMeta>();");
-                sb.AppendLine("            var msgIdToType = new Dictionary<int, Type>();");
-                foreach (string s in metaShards)
-                {
-                    sb.AppendLine($"            {s}.AppendTypeToMeta(typeToMeta);");
-                    sb.AppendLine($"            {s}.AppendMsgIdToType(msgIdToType);");
-                }
-                sb.AppendLine("            GeneratedRegistryHub.RegisterMessageMeta(typeToMeta, msgIdToType);");
+                sb.AppendLine($"            {s}.AppendTypeToMeta(typeToMeta);");
+                sb.AppendLine($"            {s}.AppendMsgIdToType(msgIdToType);");
             }
+            sb.AppendLine("            GeneratedRegistryHub.RegisterMessageMeta(typeToMeta, msgIdToType);");
+            sb.AppendLine("            AutoUnauthenticatedProtocolRegistry.RegisterToHub();");
             sb.AppendLine("        }");
             sb.AppendLine();
             sb.AppendLine("        public static void RegisterServer(ServerApp serverApp, Func<byte[], int, int, Type, object> deserializeFunc)");
@@ -966,75 +966,46 @@ namespace StellarNet.Lite.Editor.ServerExport
             sb.AppendLine("        [System.Runtime.CompilerServices.ModuleInitializer]");
             sb.AppendLine("        public static void Initialize()");
             sb.AppendLine("        {");
-            sb.AppendLine("            RegisterMetaToHub();");
-            if (moduleBinderShards.Count > 0 || roomBinderShards.Count > 0)
-            {
-                sb.AppendLine("            StellarNetServerContext.DefaultRegisterServerAction = RegisterServer;");
-                sb.AppendLine("            StellarNetServerContext.DefaultBindComponentAction = BindServerComponent;");
-            }
+            sb.AppendLine("            RegisterProtocols();");
+            sb.AppendLine("            StellarNetServerContext.DefaultRegisterServerAction = RegisterServer;");
+            sb.AppendLine("            StellarNetServerContext.DefaultBindComponentAction = BindServerComponent;");
             sb.AppendLine("        }");
             sb.AppendLine("    }");
+
+            if (isHotfixMode)
+            {
+                sb.AppendLine();
+                sb.AppendLine("    /// <summary>");
+                sb.AppendLine("    /// Hotfix DLL 模式唯一自动热更入口（直接复用 ServerAutoBootstrap）。");
+                sb.AppendLine("    /// </summary>");
+                sb.AppendLine("    public sealed class ServerAutoHotfixEntry : IServerHotfixEntry");
+                sb.AppendLine("    {");
+                sb.AppendLine("        public string Version => \"hotfix-auto\";");
+                sb.AppendLine();
+                sb.AppendLine("        public void RegisterServer(ServerApp serverApp, Func<byte[], int, int, Type, object> deserializeFunc, HotfixScope scope)");
+                sb.AppendLine("        {");
+                sb.AppendLine("            ServerAutoBootstrap.RegisterProtocols();");
+                sb.AppendLine("            NetMessageMapper.Reload();");
+                sb.AppendLine("            ServerAutoBootstrap.RegisterServer(serverApp, deserializeFunc);");
+                sb.AppendLine("            NetLogger.LogInfo(\"ServerAutoHotfixEntry\", $\"热更业务装配完成: Gen:{scope?.Generation ?? 0}\");");
+                sb.AppendLine("        }");
+                sb.AppendLine();
+                sb.AppendLine("        public void BindServerComponent(ServerRoomComponent component, RoomDispatcher dispatcher, Func<byte[], int, int, Type, object> deserializeFunc)");
+                sb.AppendLine("        {");
+                sb.AppendLine("            ServerAutoBootstrap.BindServerComponent(component, dispatcher, deserializeFunc);");
+                sb.AppendLine("        }");
+                sb.AppendLine();
+                sb.AppendLine("        public int[] GetUnauthenticatedGlobalC2SMsgIds() => AutoUnauthenticatedProtocolRegistry.GlobalC2SMsgIds;");
+                sb.AppendLine();
+                sb.AppendLine("        public void OnHotReloaded(ServerApp serverApp, int generation, HotfixScope scope)");
+                sb.AppendLine("        {");
+                sb.AppendLine("            NetLogger.LogInfo(\"ServerAutoHotfixEntry\", $\"热更切换完成: Gen:{generation}, ActiveSessions:{serverApp?.Sessions.Count ?? 0}\");");
+                sb.AppendLine("        }");
+                sb.AppendLine("    }");
+            }
+
             sb.AppendLine("}");
-
-            File.WriteAllText(Path.Combine(destDir, "PrunedServerAutoBootstrap.cs"), sb.ToString(), new UTF8Encoding(false));
-        }
-
-        private static void WriteAutoGeneratedHotfixEntry(string destDir, bool usePrunedBootstrap)
-        {
-            Directory.CreateDirectory(destDir);
-            string registerMetaCall = usePrunedBootstrap
-                ? "StellarNet.Lite.Shared.Binders.PrunedServerAutoBootstrap.RegisterMetaToHub();"
-                : "StellarNet.Lite.Shared.Protocol.AutoMessageMetaRegistry.RegisterToHub();";
-            string registerServerCall = usePrunedBootstrap
-                ? "StellarNet.Lite.Shared.Binders.PrunedServerAutoBootstrap.RegisterServer(serverApp, deserializeFunc);"
-                : "StellarNet.Lite.Shared.Binders.AutoRegistry.RegisterServer(serverApp, deserializeFunc);";
-            string bindCompCall = usePrunedBootstrap
-                ? "StellarNet.Lite.Shared.Binders.PrunedServerAutoBootstrap.BindServerComponent(component, dispatcher, deserializeFunc);"
-                : "StellarNet.Lite.Shared.Binders.AutoRegistry.BindServerComponent(component, dispatcher, deserializeFunc);";
-
-            string content = $@"using System;
-using StellarNet.Lite.Server.Core;
-using StellarNet.Lite.Server.Infrastructure;
-using StellarNet.Lite.Shared.Core;
-using StellarNet.Lite.Shared.Infrastructure;
-using StellarNet.Lite.Shared.Protocol;
-
-namespace StellarNet.ServerHotfix
-{{
-    /// <summary>
-    /// 热更模式导出自动生成的 IServerHotfixEntry 入口（优先于 SampleHotfixEntry 被 HotfixManager 加载）。
-    /// 自动完成协议元数据表刷新、未鉴权协议放行与全部服务端全局模块/房间组件装配。
-    /// </summary>
-    public sealed class AutoGeneratedHotfixEntry : IServerHotfixEntry
-    {{
-        public string Version => ""hotfix-auto"";
-
-        public void RegisterServer(ServerApp serverApp, Func<byte[], int, int, Type, object> deserializeFunc, HotfixScope scope)
-        {{
-            {registerMetaCall}
-            AutoUnauthenticatedProtocolRegistry.RegisterToHub();
-            NetMessageMapper.Reload();
-            {registerServerCall}
-            NetLogger.LogInfo(""AutoGeneratedHotfixEntry"", $""热更业务注册完成: Gen:{{scope?.Generation ?? 0}}"");
-        }}
-
-        public void BindServerComponent(ServerRoomComponent component, RoomDispatcher dispatcher, Func<byte[], int, int, Type, object> deserializeFunc)
-        {{
-            {bindCompCall}
-        }}
-
-        public int[] GetUnauthenticatedGlobalC2SMsgIds()
-        {{
-            return AutoUnauthenticatedProtocolRegistry.GlobalC2SMsgIds;
-        }}
-
-        public void OnHotReloaded(ServerApp serverApp, int generation, HotfixScope scope)
-        {{
-            NetLogger.LogInfo(""AutoGeneratedHotfixEntry"", $""热更切换完成: Gen:{{generation}}, ActiveSessions:{{serverApp?.Sessions.Count ?? 0}}"");
-        }}
-    }}
-}}";
-            File.WriteAllText(Path.Combine(destDir, "AutoGeneratedHotfixEntry.cs"), content, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(destDir, "ServerAutoBootstrap.cs"), sb.ToString(), new UTF8Encoding(false));
         }
 
         private static bool LooksLikeUnityClientOrEditorScript(string filePath, string content)

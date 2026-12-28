@@ -57,22 +57,24 @@ namespace StellarNet.ServerHost
 
             string servicesArg = GetArg(args, "--services", string.Empty).ToLowerInvariant();
             bool hasServicesOverride = !string.IsNullOrWhiteSpace(servicesArg);
-            bool enableAll = hasServicesOverride && servicesArg == "all";
-            bool enableCore = hasServicesOverride ? (enableAll || servicesArg.Contains("core")) : profile.EnableCoreHotfix;
-            bool enableHttp = hasServicesOverride ? (enableAll || servicesArg.Contains("http")) : profile.EnableHttpWeakNet;
-            bool enableLockstep = hasServicesOverride ? (enableAll || servicesArg.Contains("lockstep")) : profile.EnableLockstep;
-            bool enableStateSync = hasServicesOverride ? (enableAll || servicesArg.Contains("statesync") || servicesArg.Contains("hybrid")) : profile.EnableStateSync;
+            bool enableAllDemos = hasServicesOverride && servicesArg == "all";
+            bool enableHttpDemo = hasServicesOverride && (enableAllDemos || servicesArg.Contains("http"));
+            bool enableLockstepDemo = hasServicesOverride && (enableAllDemos || servicesArg.Contains("lockstep"));
+            bool enableStateSyncDemo = hasServicesOverride && (enableAllDemos || servicesArg.Contains("statesync") || servicesArg.Contains("hybrid"));
 
             string hotfixDirRel = string.IsNullOrWhiteSpace(profile.HotfixDirectory) ? "Hotfix" : profile.HotfixDirectory;
             string hotfixDir = Path.IsPathRooted(hotfixDirRel) ? hotfixDirRel : Path.Combine(AppContext.BaseDirectory, hotfixDirRel);
-            Directory.CreateDirectory(hotfixDir);
-            string hotfixDll = GetArg(args, "--hotfix-dll", Path.Combine(hotfixDir, "StellarNet.ServerHotfix.dll"));
+            if (profile.EnableHotfix) Directory.CreateDirectory(hotfixDir);
+            string explicitHotfixArg = GetArg(args, "--hotfix-dll", string.Empty);
+            string hotfixDll = string.IsNullOrWhiteSpace(explicitHotfixArg)
+                ? Path.Combine(hotfixDir, "StellarNet.ServerHotfix.dll")
+                : explicitHotfixArg;
 
             int adminPort = ParseIntArg(args, "--admin-port", profile.AdminPort);
             string adminHost = GetArg(args, "--admin-host", string.IsNullOrWhiteSpace(profile.AdminBindHost) ? "127.0.0.1" : profile.AdminBindHost);
             int httpPort = ParseIntArg(args, "--http-port", profile.HttpPort);
-            int lockstepPort = ParseIntArg(args, "--lockstep-port", profile.LockstepPort);
-            int hybridPort = ParseIntArg(args, "--hybrid-port", profile.StateSyncPort);
+            int lockstepDemoPort = ParseIntArg(args, "--lockstep-port", 7780);
+            int hybridDemoPort = ParseIntArg(args, "--hybrid-port", 7785);
             int? corePortOverride = int.TryParse(GetArg(args, "--port", ""), out int parsedPort) ? parsedPort : null;
             string dbOverride = GetArg(args, "--db", string.Empty).ToLowerInvariant();
 
@@ -121,49 +123,47 @@ namespace StellarNet.ServerHost
             HotfixManager hotfixManager = null;
             AdminHttpServer adminServer = null;
 
-            if (enableCore)
+            // Core 底座永远启动在唯一游戏主端口 (netconfig.json -> Port)
+            INetworkTransport transport = CreateTransport(useKcp);
+            serverContext = new StellarNetServerContext(
+                transport,
+                activeConfig,
+                name: $"StellarNetHost-{transportName.ToUpperInvariant()}",
+                ownsTransport: true);
+
+            serverContext.OnServerCreated += app =>
             {
-                INetworkTransport transport = CreateTransport(useKcp);
-                serverContext = new StellarNetServerContext(
-                    transport,
-                    activeConfig,
-                    name: $"StellarNetHost-{transportName.ToUpperInvariant()}",
-                    ownsTransport: true);
-
-                serverContext.OnServerCreated += app =>
-                {
-#if !STELLARNET_NO_ROOMLOBBY
-                    app.RoomMembershipNotifier = StellarNet.Lite.Server.Infrastructure.DefaultRoomMembershipNotifier.Instance;
-#endif
+                app.RoomMembershipNotifier = StellarNet.Lite.Server.Infrastructure.DefaultRoomMembershipNotifier.Instance;
 #if !STELLARNET_NO_REPLAY
-                    StellarNet.Lite.Server.Infrastructure.ServerReplayStorage.InitializePaths(dataDir);
-                    app.RoomRecordingService = StellarNet.Lite.Server.Infrastructure.ReplayRoomRecordingService.Instance;
+                StellarNet.Lite.Server.Infrastructure.ServerReplayStorage.InitializePaths(dataDir);
+                app.RoomRecordingService = StellarNet.Lite.Server.Infrastructure.ReplayRoomRecordingService.Instance;
 #endif
-                };
+            };
 
-#if !STELLARNET_NO_ROOMLOBBY
-                serverContext.OnSessionStateChanged += _ =>
+            serverContext.OnSessionStateChanged += _ =>
+            {
+                if (serverContext.App != null)
                 {
-                    if (serverContext.App != null)
-                    {
-                        StellarNet.Lite.Server.Modules.ServerLobbyModule.BroadcastOnlinePlayerList(serverContext.App);
-                    }
-                };
-#endif
-
-                hotfixManager = new HotfixManager(serverContext);
-                configStore.OnReloaded += (newConfig, version) =>
-                {
-                    NetLogger.LogInfo("ServerHost", $"检测到配置热更 v{version}: TickRate={newConfig.TickRate}, MaxConnections={newConfig.MaxConnections}");
-                };
-
-                if (!GeneratedRegistryHub.TryGetMessageMetaMaps(out _, out _))
-                {
-                    GeneratedRegistryHub.RegisterMessageMeta(new Dictionary<Type, NetMessageMeta>(), new Dictionary<int, Type>());
+                    StellarNet.Lite.Server.Modules.ServerLobbyModule.BroadcastOnlinePlayerList(serverContext.App);
                 }
+            };
 
-                serverContext.Start();
+            hotfixManager = new HotfixManager(serverContext);
+            configStore.OnReloaded += (newConfig, version) =>
+            {
+                NetLogger.LogInfo("ServerHost", $"检测到配置热更 v{version}: TickRate={newConfig.TickRate}, MaxConnections={newConfig.MaxConnections}");
+            };
 
+            if (!GeneratedRegistryHub.TryGetMessageMetaMaps(out _, out _))
+            {
+                GeneratedRegistryHub.RegisterMessageMeta(new Dictionary<Type, NetMessageMeta>(), new Dictionary<int, Type>());
+            }
+
+            serverContext.Start();
+
+            // 仅在启用 ALC 热更模式（或显式传入 --hotfix-dll）时自动加载热更包；标准直编模式直接运行内嵌业务。
+            if (profile.EnableHotfix || !string.IsNullOrWhiteSpace(explicitHotfixArg))
+            {
                 string initialDll = ResolveLatestHotfixDll(hotfixDir, hotfixDll);
                 if (!string.IsNullOrEmpty(initialDll) && File.Exists(initialDll))
                 {
@@ -172,6 +172,10 @@ namespace StellarNet.ServerHost
                     {
                         NetLogger.LogWarning("ServerHost", $"初始热更包加载失败: {initialHotfix.Error}");
                     }
+                }
+                else
+                {
+                    NetLogger.LogWarning("ServerHost", $"已启用热更模式但未找到热更 DLL: {initialDll}（请先执行编译热更 DLL）");
                 }
             }
 
@@ -183,7 +187,7 @@ namespace StellarNet.ServerHost
             Func<int> getStateSyncBots = () => 0;
 
 #if !STELLARNET_NO_HTTP_DEMO && !STELLARNET_NO_PERSISTENCE
-            if (enableHttp)
+            if (enableHttpDemo)
             {
                 var hs = new HttpWeakNetDemoServer(dbService, httpPort, string.IsNullOrWhiteSpace(profile.HttpBindHost) ? "127.0.0.1" : profile.HttpBindHost);
                 hs.Start();
@@ -192,9 +196,9 @@ namespace StellarNet.ServerHost
 #endif
 
 #if !STELLARNET_NO_LOCKSTEP_DEMO && !STELLARNET_NO_PERSISTENCE
-            if (enableLockstep)
+            if (enableLockstepDemo)
             {
-                var ls = new LockstepArenaConsoleServer(dbService, (ushort)lockstepPort, useKcp);
+                var ls = new LockstepArenaConsoleServer(dbService, (ushort)lockstepDemoPort, useKcp);
                 ls.Start();
                 lockstepServer = ls;
                 getLockstepOnline = () => ls.OnlinePlayerCount;
@@ -202,9 +206,9 @@ namespace StellarNet.ServerHost
 #endif
 
 #if !STELLARNET_NO_STATESYNC_DEMO
-            if (enableStateSync)
+            if (enableStateSyncDemo)
             {
-                var ss = new HybridSyncConsoleServer((ushort)hybridPort, useKcp, metrics);
+                var ss = new HybridSyncConsoleServer((ushort)hybridDemoPort, useKcp, metrics);
                 ss.Start();
                 stateSyncServer = ss;
                 getStateSyncOnline = () => ss.OnlineCount;
@@ -248,13 +252,14 @@ namespace StellarNet.ServerHost
             PrintBanner(
                 transportName,
                 installedPlugins,
-                enableCore ? activeConfig.Port : (ushort)0,
-                lockstepServer != null ? lockstepPort : 0,
-                stateSyncServer != null ? hybridPort : 0,
+                profile.EnableHotfix,
+                activeConfig.Port,
+                lockstepServer != null ? lockstepDemoPort : 0,
+                stateSyncServer != null ? hybridDemoPort : 0,
                 httpDemoServer != null ? httpPort : 0,
                 adminServer != null ? adminPort : 0,
                 dbProviderName,
-                hotfixDir);
+                profile.EnableHotfix ? hotfixDir : string.Empty);
 
             try
             {
@@ -388,27 +393,31 @@ namespace StellarNet.ServerHost
         private static void PrintBanner(
             string transport,
             string pluginsLabel,
+            bool enableHotfix,
             ushort corePort,
-            int lockstepPort,
-            int stateSyncPort,
+            int lockstepDemoPort,
+            int stateSyncDemoPort,
             int httpPort,
             int adminPort,
             string dbProvider,
             string hotfixDir)
         {
+            string modeText = enableHotfix ? "Hotfix DLL (ALC)" : "Host Direct";
             Console.WriteLine("======================================================================");
-            Console.WriteLine($"  StellarNet Lite 2.0 — Modular .NET 8 Server");
-            Console.WriteLine($"  Plugins : {pluginsLabel}");
+            Console.WriteLine($"  StellarNet Lite 2.1 — .NET 8 Dedicated Server ({modeText})");
+            Console.WriteLine($"  Features : {pluginsLabel}");
             Console.WriteLine("======================================================================");
             if (!string.IsNullOrEmpty(dbProvider)) Console.WriteLine($"  [Persistence]  Provider : {dbProvider}");
-            if (corePort > 0) Console.WriteLine($"  [Core Server]  {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{corePort}   (Business + ALC Hotfix)");
-            if (lockstepPort > 0) Console.WriteLine($"  [Lockstep]     {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepPort}");
-            if (stateSyncPort > 0) Console.WriteLine($"  [StateSync]    {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{stateSyncPort}");
-            if (httpPort > 0) Console.WriteLine($"  [HttpWeakNet]  HTTP     : http://127.0.0.1:{httpPort}/api/demo/*");
+            Console.WriteLine($"  [Game Server]  {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{corePort}   (Login + Rooms + Sync)");
+            if (lockstepDemoPort > 0) Console.WriteLine($"  [Demo-LS]      {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{lockstepDemoPort}");
+            if (stateSyncDemoPort > 0) Console.WriteLine($"  [Demo-SS]      {transport.ToUpperInvariant(),-4}     : 127.0.0.1:{stateSyncDemoPort}");
+            if (httpPort > 0) Console.WriteLine($"  [HttpWeakNet]  HTTP     : http://127.0.0.1:{httpPort}");
             if (adminPort > 0) Console.WriteLine($"  [Ops/Metrics]  HTTP     : http://127.0.0.1:{adminPort}/metrics  (/healthz, /readyz)");
-            Console.WriteLine($"  [Hotfix Dir]   Path     : {hotfixDir}");
+            if (!string.IsNullOrEmpty(hotfixDir)) Console.WriteLine($"  [Hotfix Dir]   Path     : {hotfixDir}");
             Console.WriteLine("----------------------------------------------------------------------");
-            Console.WriteLine("  Commands: help | status | hotfix [list|<dll>] | reload-config | gc | quit");
+            Console.WriteLine(enableHotfix
+                ? "  Commands: help | status | hotfix [list|<dll>] | reload-config | gc | quit"
+                : "  Commands: help | status | reload-config | gc | quit");
             Console.WriteLine("======================================================================");
         }
 

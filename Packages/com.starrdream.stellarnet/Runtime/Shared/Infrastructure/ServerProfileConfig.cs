@@ -6,44 +6,44 @@ using Newtonsoft.Json;
 namespace StellarNet.Lite.Shared.Infrastructure
 {
     /// <summary>
-    /// StellarNet Lite 2.0 插件化服务端配置（Assets/StreamingAssets/NetConfig/server_profile.json）。
-    /// 核心底座（Core 传输 + 宿主 + ALC 热更）常驻，其余能力均为独立可插拔插件：
-    /// 勾选什么插件，配置页就只显示什么插件，导出时也只打包和编译对应插件，未勾选插件零残留。
+    /// StellarNet Lite 2.1 双端统一能力清单与服务配置（Assets/StreamingAssets/NetConfig/server_profile.json）。
+    ///
+    /// 三层架构原则：
+    /// 1) Core 底座（永远双端常驻，不可关闭）：KCP/TCP 唯一游戏主端口 + 会话 + 房间 + 登录鉴权 + 房间调度 + 心跳监控 + 安全限流 + 运维接口；
+    /// 2) 双端对称能力包（Client & Server 严格同步）：Lockstep / StateSync / ObjectSync / Replay / HttpWeakNet；
+    ///    客户端启用的能力，服务端导出时必定装配对应处理模块；
+    /// 3) 服务端基础设施：Persistence（数据库仓储）与 EnableHotfix（是否启用 ALC 可卸载热更 DLL）。
     /// </summary>
     [Serializable]
     public sealed class ServerProfileConfig
     {
         public const string ConfigFileName = "server_profile.json";
 
-        // 基础传输协议（Core 底座）
+        // ==================== Layer 1: Core 底座（唯一游戏主端口在 netconfig.json 配置） ====================
         public string Transport = "kcp"; // kcp | tcp
-        public bool EnableCoreHotfix = true;
 
-        // 可插拔业务插件（按项目需要勾选，或通过编辑器自动扫描业务源码识别）
-        public bool EnableLockstep = true;
-        public bool EnableStateSync = false;
-        public bool EnableHttpWeakNet = true;
-        public bool EnableRoomLobby = true;       // DefaultGameFlow (登录鉴权/房间调度) + RoomFlow + NetworkMonitoring
-        public bool EnableObjectSync = false;
-        public bool EnableReplay = false;
-        public bool EnablePersistence = true;     // 数据库仓储 + Write-Behind + CAS
+        // ==================== Layer 2: 双端对称能力包（Client ↔ Server 严格一致） ====================
+        public bool EnableLockstep = true;        // 帧同步工具包（Fix64 / 物理 / 封帧器，跑在游戏主端口 Room 内）
+        public bool EnableStateSync = false;      // 状态同步工具包（AOI / 28B 量化 / 预测回滚，跑在游戏主端口 Room 内）
+        public bool EnableObjectSync = false;     // 实体自动同步组件（NetTransform / NetAnimator）
+        public bool EnableReplay = false;         // 房间录像与确定性回放
+        public bool EnableHttpWeakNet = false;    // HTTP 弱网接口（独立 HTTP 端口）
 
-        // 仅用于官方 Demo 体验，正式项目默认关闭
-        public bool IncludeDemoServers = false;
+        // ==================== Layer 3: 服务端基础设施 ====================
+        public bool EnablePersistence = true;     // 数据库仓储（InMemory / MySQL / MongoDB + Write-Behind + CAS）
+        public bool EnableHotfix = false;         // false = 业务直编进 ServerHost（推荐默认）；true = 业务编进可热更 ServerHotfix.dll
 
-        // 各插件专属参数（仅在对应插件启用时在 UI 与服务端生效）
-        public ushort LockstepPort = 7780;
+        // ==================== 能力专属参数（仅对应能力启用时生效） ====================
         public int LockstepTickRate = 20;
         public int LockstepSnapshotIntervalFrames = 200;
 
-        public ushort StateSyncPort = 7785;
         public int StateSyncBroadcastHz = 30;
         public float StateSyncAoiCellSize = 6f;
 
         public ushort HttpPort = 18080;
         public string HttpBindHost = "127.0.0.1";
 
-        // 安全与运维参数
+        // ==================== 安全与运维参数 ====================
         public ushort AdminPort = 18090;
         public string AdminBindHost = "127.0.0.1";
         public bool EnablePrometheusMetrics = true;
@@ -52,34 +52,38 @@ namespace StellarNet.Lite.Shared.Infrastructure
         public int LogRetentionDays = 14;
         public string HotfixDirectory = "Hotfix";
 
+        /// <summary>
+        /// 返回当前已启用的全部能力名称（Core 永远排第一）。
+        /// </summary>
         public List<string> GetEnabledPluginNames()
         {
             var list = new List<string>(8) { "Core" };
             if (EnableLockstep) list.Add("Lockstep");
             if (EnableStateSync) list.Add("StateSync");
-            if (EnableHttpWeakNet) list.Add("HttpWeakNet");
-            if (EnableRoomLobby) list.Add("RoomLobby");
             if (EnableObjectSync) list.Add("ObjectSync");
             if (EnableReplay) list.Add("Replay");
+            if (EnableHttpWeakNet) list.Add("HttpWeakNet");
             if (EnablePersistence) list.Add("Persistence");
+            if (EnableHotfix) list.Add("Hotfix");
             return list;
         }
 
-        public string BuildServicesArgument()
+        /// <summary>
+        /// 判定某个内置 RuntimeFeatureBridge 类型名是否应在当前双端能力清单下启用。
+        /// Core 扩展桥（DefaultGameFlow / NetworkMonitoring）永远返回 true。
+        /// </summary>
+        public bool IsRuntimeFeatureBridgeEnabled(string bridgeTypeName)
         {
-            var list = new List<string>(4);
-            if (EnableCoreHotfix) list.Add("core");
-            if (EnableLockstep) list.Add("lockstep");
-            if (EnableStateSync) list.Add("statesync");
-            if (EnableHttpWeakNet) list.Add("http");
-            if (list.Count == 0) return "core";
-            if (list.Count == 4) return "all";
-            return string.Join(",", list);
+            if (string.IsNullOrEmpty(bridgeTypeName)) return true;
+            if (bridgeTypeName.IndexOf("ObjectSync", StringComparison.OrdinalIgnoreCase) >= 0) return EnableObjectSync;
+            if (bridgeTypeName.IndexOf("Replay", StringComparison.OrdinalIgnoreCase) >= 0) return EnableReplay;
+            return true;
         }
 
         public string BuildSummaryLine()
         {
-            return $"{Transport.ToUpperInvariant()}  |  已启用插件: {string.Join(" + ", GetEnabledPluginNames())}";
+            string mode = EnableHotfix ? "Hotfix DLL" : "Host 直编";
+            return $"{Transport.ToUpperInvariant()} · {mode}  |  能力: {string.Join(" + ", GetEnabledPluginNames())}";
         }
 
         public static ServerProfileConfig LoadFromDirectory(string configDir)

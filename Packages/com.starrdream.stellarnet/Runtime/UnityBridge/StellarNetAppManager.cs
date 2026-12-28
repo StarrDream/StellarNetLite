@@ -73,7 +73,23 @@ namespace StellarNet.Lite.Runtime
             ClientRoomFactory.ComponentBinder = (comp, dispatcher) =>
                 GeneratedRuntimeAccess.BindClientComponent(comp, dispatcher, deserializeFunc);
 
-            _runtimeFeatureBridges = GeneratedRuntimeAccess.CreateRuntimeFeatureBridges();
+            // 按双端统一能力清单 (server_profile.json) 装配运行时扩展桥：
+            // Core 桥（登录鉴权/房间流/心跳监控）永远常驻；可选能力桥（ObjectSync/Replay）与服务端配置保持严格一致。
+            ServerProfileConfig profile = ServerProfileConfig.LoadFromDirectory(
+                System.IO.Path.Combine(Application.streamingAssetsPath, "NetConfig"));
+            IRuntimeFeatureBridge[] allBridges = GeneratedRuntimeAccess.CreateRuntimeFeatureBridges();
+            var activeBridges = new System.Collections.Generic.List<IRuntimeFeatureBridge>(allBridges.Length);
+            for (int i = 0; i < allBridges.Length; i++)
+            {
+                IRuntimeFeatureBridge bridge = allBridges[i];
+                if (bridge == null) continue;
+                if (profile.IsRuntimeFeatureBridgeEnabled(bridge.GetType().Name))
+                {
+                    activeBridges.Add(bridge);
+                }
+            }
+            _runtimeFeatureBridges = activeBridges.ToArray();
+            NetLogger.LogInfo("StellarNetAppManager", $"双端能力清单已同步: {profile.BuildSummaryLine()}");
             NotifyRuntimeFeatureBridges(bridge => bridge.OnRuntimeAwake(this), "OnRuntimeAwake");
 
             _isCoreInitialized = true;

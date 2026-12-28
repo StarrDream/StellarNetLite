@@ -10,7 +10,7 @@
 [![MCP](https://img.shields.io/badge/AI-MCP%20Streamable%20HTTP-blue)](#5-ai--mcp-工作流与控制台)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.text)
 
-**简体中文** | [English](README_EN.md) | [更新日志](CHANGELOG.md) | [文档中心](Docs/)
+**简体中文** | [English](README_EN.md) | [架构说明](Packages/com.starrdream.stellarnet/Docs/Architecture.md) | [更新日志](CHANGELOG.md) | [文档中心](Docs/)
 
 </div>
 
@@ -73,7 +73,7 @@ flowchart LR
 https://github.com/StarrDream/StellarNetLite.git?path=/Packages/com.starrdream.stellarnet#v2
 ```
 
-> 锁定正式发行版本时可将 `#v2` 替换为具体 Tag（如 `#v2.0.6`）。
+> 锁定正式发行版本时可将 `#v2` 替换为具体 Tag（如 `#v2.1.0`）。
 
 ### 或手动写入 `Packages/manifest.json`
 
